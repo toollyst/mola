@@ -1,0 +1,16 @@
+[package]
+name = "aip-collector"
+description = "스풀 읽기 · 묶기 · 중복 거르기 · 재시도."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+aip-types = { workspace = true }
+aip-parts = { workspace = true }
+aip-runtime = { workspace = true }
+
+[lints]
+workspace = true

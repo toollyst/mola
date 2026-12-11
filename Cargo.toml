@@ -1,0 +1,64 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/contracts/aip-types",
+    "crates/contracts/aip-parts",
+    "crates/contracts/aip-parts-grpc",
+    "crates/contracts/aip-conformance",
+    "crates/contracts/aip-fakes",
+    "crates/core/aip-apiserver",
+    "crates/core/aip-scheduler",
+    "crates/core/aip-controller",
+    "crates/core/aip-dispatcher",
+    "crates/core/aip-nodeagent",
+    "crates/core/aip-collector",
+    "crates/core/aip-serving",
+    "crates/core/aip-runtime",
+    "crates/parts/aip-store-postgres",
+    "crates/parts/aip-source-http",
+    "crates/parts/aip-runtime-cri",
+    "crates/parts/aip-engine-vllm",
+    "crates/parts/aip-provider-openai",
+    "crates/parts/aip-sched-gpu-fit",
+    "crates/parts/aip-ctl-serving",
+    "bins/api-server",
+    "bins/scheduler",
+    "bins/controller-manager",
+    "bins/node-agent",
+    "bins/dispatcher",
+    "bins/trace-collector",
+    "bins/serving",
+    "xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/aip-project/aip"
+rust-version = "1.85"
+
+[workspace.dependencies]
+aip-types = { path = "crates/contracts/aip-types", version = "0.1.0" }
+aip-parts = { path = "crates/contracts/aip-parts", version = "0.1.0" }
+aip-parts-grpc = { path = "crates/contracts/aip-parts-grpc", version = "0.1.0" }
+aip-conformance = { path = "crates/contracts/aip-conformance", version = "0.1.0" }
+aip-fakes = { path = "crates/contracts/aip-fakes", version = "0.1.0" }
+aip-apiserver = { path = "crates/core/aip-apiserver", version = "0.1.0" }
+aip-scheduler = { path = "crates/core/aip-scheduler", version = "0.1.0" }
+aip-controller = { path = "crates/core/aip-controller", version = "0.1.0" }
+aip-dispatcher = { path = "crates/core/aip-dispatcher", version = "0.1.0" }
+aip-nodeagent = { path = "crates/core/aip-nodeagent", version = "0.1.0" }
+aip-collector = { path = "crates/core/aip-collector", version = "0.1.0" }
+aip-serving = { path = "crates/core/aip-serving", version = "0.1.0" }
+aip-runtime = { path = "crates/core/aip-runtime", version = "0.1.0" }
+aip-store-postgres = { path = "crates/parts/aip-store-postgres", version = "0.1.0" }
+aip-source-http = { path = "crates/parts/aip-source-http", version = "0.1.0" }
+aip-runtime-cri = { path = "crates/parts/aip-runtime-cri", version = "0.1.0" }
+aip-engine-vllm = { path = "crates/parts/aip-engine-vllm", version = "0.1.0" }
+aip-provider-openai = { path = "crates/parts/aip-provider-openai", version = "0.1.0" }
+aip-sched-gpu-fit = { path = "crates/parts/aip-sched-gpu-fit", version = "0.1.0" }
+aip-ctl-serving = { path = "crates/parts/aip-ctl-serving", version = "0.1.0" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

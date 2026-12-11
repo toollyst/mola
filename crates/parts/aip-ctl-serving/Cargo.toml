@@ -1,0 +1,15 @@
+[package]
+name = "aip-ctl-serving"
+description = "컨트롤러 파츠: 서빙(Deployment → 복제본)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+aip-types = { workspace = true }
+aip-parts = { workspace = true }
+
+[lints]
+workspace = true

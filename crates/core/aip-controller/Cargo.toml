@@ -1,0 +1,16 @@
+[package]
+name = "aip-controller"
+description = "컨트롤러 실행 틀(watch · 작업 대기열 · 재시도 · Lease 리더)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+aip-types = { workspace = true }
+aip-parts = { workspace = true }
+aip-runtime = { workspace = true }
+
+[lints]
+workspace = true

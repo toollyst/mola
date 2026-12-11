@@ -1,0 +1,16 @@
+[package]
+name = "aip-serving"
+description = "서빙 복제본: 헬스 · 신호 · 요청 받기 · LoRA 올리기."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+aip-types = { workspace = true }
+aip-parts = { workspace = true }
+aip-runtime = { workspace = true }
+
+[lints]
+workspace = true

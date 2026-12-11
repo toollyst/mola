@@ -1,0 +1,18 @@
+[package]
+name = "aip-trace-collector-bin"
+description = "trace-collector 바이너리. 코어와 기본 파츠를 조립만 한다."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "aip-trace-collector"
+path = "src/main.rs"
+
+[dependencies]
+aip-runtime = { workspace = true }
+aip-collector = { workspace = true }
+
+[lints]
+workspace = true
