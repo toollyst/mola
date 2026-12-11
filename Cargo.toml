@@ -66,11 +66,15 @@ async-trait = "0.1"
 deadpool-postgres = { version = "0.15", default-features = false, features = ["rt_tokio_1"] }
 futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
 jiff = { version = "1.1", features = ["serde"] }
+# TLS: ring rather than aws-lc-rs, which needs a C toolchain and builds slowly.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
 schemars = { version = "1.2", default-features = false, features = ["derive", "std", "uuid1"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.54", default-features = false }
 tokio-postgres = { version = "0.7", default-features = false, features = ["runtime", "with-serde_json-1", "with-jiff-1"] }
+tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["ring"] }
 uuid = { version = "1", features = ["serde"] }
 
 [workspace.lints.rust]

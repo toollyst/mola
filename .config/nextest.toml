@@ -1,0 +1,4 @@
+[profile.default]
+# A test that hangs is stopped and reported as failed after a minute, instead of blocking
+# the run. The slowest tests take a few seconds.
+slow-timeout = { period = "30s", terminate-after = 2 }

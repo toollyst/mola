@@ -5,6 +5,10 @@
 //! when it ends, also when it fails. Schemas left behind by a test that was killed are dropped
 //! by the next run once they are an hour old.
 
+#![allow(dead_code, reason = "each test binary uses only part of this module")]
+
+pub mod proxy;
+
 use std::{
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
@@ -39,7 +43,6 @@ async fn client(url: &str) -> Client {
 }
 
 /// The test schemas present now.
-#[allow(dead_code, reason = "each test binary uses only part of this module")]
 pub async fn test_schemas() -> Option<Vec<String>> {
     let rows = client(&url()?)
         .await
@@ -95,6 +98,17 @@ pub async fn pg(history: Option<usize>) -> Option<Fixture<Postgres>> {
 
 /// [`pg`] with settings changed by `f`. Polling is every 200ms unless `f` changes it.
 pub async fn pg_with(f: impl FnOnce(&mut Config)) -> Option<Fixture<Postgres>> {
+    let mut cfg = config().await?;
+    let schema = cfg.schema.clone();
+    f(&mut cfg);
+    // The cleanup drops the schema the test used.
+    cfg.schema = schema;
+    Some(connect(cfg).await)
+}
+
+/// Settings for a new schema. The URL sets `application_name` to the schema name, so the
+/// test's connections can be found in `pg_stat_activity` (the listener's as `<schema>-listen`).
+pub async fn config() -> Option<Config> {
     let url = url()?;
 
     static SWEPT: AtomicBool = AtomicBool::new(false);
@@ -109,19 +123,53 @@ pub async fn pg_with(f: impl FnOnce(&mut Config)) -> Option<Fixture<Postgres>> {
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     );
-    let mut cfg = Config::new(url.clone());
+    let sep = if url.contains('?') { '&' } else { '?' };
+    let mut cfg = Config::new(format!("{url}{sep}application_name={schema}"));
+    cfg.schema = schema;
     cfg.poll_interval = std::time::Duration::from_millis(200);
-    f(&mut cfg);
-    // Set last, so the cleanup drops the schema the test used.
-    cfg.schema = schema.clone();
+    Some(cfg)
+}
+
+/// Connects with `cfg`, which must work, and drops its schema when the test ends.
+pub async fn connect(cfg: Config) -> Fixture<Postgres> {
+    let schema = cfg.schema.clone();
     let pg = Postgres::connect(cfg)
         .await
         .expect("connect to MOLA_TEST_POSTGRES_URL");
-    Some(Fixture::new(pg).cleanup(async move {
-        client(&url)
-            .await
-            .batch_execute(&format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#))
-            .await
-            .expect("drop test schema");
-    }))
+    Fixture::new(pg).cleanup(drop_schema(schema))
+}
+
+/// Connects with `cfg`, which must fail, and returns the error. If it connects anyway, its
+/// schema is dropped before the test fails.
+pub async fn connect_fails(cfg: Config, why: &str) -> String {
+    match Postgres::connect(cfg).await {
+        Err(e) => e.to_string(),
+        Ok(pg) => {
+            drop_schema(pg.schema().to_owned()).await;
+            panic!("connected, but {why}");
+        }
+    }
+}
+
+async fn drop_schema(schema: String) {
+    admin()
+        .await
+        .batch_execute(&format!(r#"DROP SCHEMA IF EXISTS "{schema}" CASCADE"#))
+        .await
+        .expect("drop test schema");
+}
+
+/// A plain connection as the URL's user, for looking at the server's side.
+pub async fn admin() -> Client {
+    client(&url().expect("MOLA_TEST_POSTGRES_URL")).await
+}
+
+/// The folder from `dev/test-postgres.sh certs`, for the TLS tests. Required in CI.
+pub fn certs() -> Option<std::path::PathBuf> {
+    let dir = std::env::var_os("MOLA_TEST_POSTGRES_CERTS");
+    assert!(
+        dir.is_some() || std::env::var_os("CI").is_none(),
+        "CI must set MOLA_TEST_POSTGRES_CERTS"
+    );
+    dir.map(Into::into)
 }

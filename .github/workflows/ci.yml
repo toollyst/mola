@@ -42,8 +42,10 @@ jobs:
               - 'rust-toolchain.toml'
               - '.cargo/**'
               - '.config/hakari.toml'
+              - '.config/nextest.toml'
               - 'api/**'
               - '.github/workflows/ci.yml'
+              - 'dev/test-postgres.sh'
 
   # Checks that need no compilation; a few seconds
   fast:
@@ -80,19 +82,13 @@ jobs:
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # Postgres for mola-store-postgres; each test uses its own schema
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_PASSWORD: mola
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
-    env:
-      MOLA_TEST_POSTGRES_URL: postgres://postgres:mola@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v4
+      # Postgres with TLS for mola-store-postgres, the same one used locally
+      - name: Start test Postgres
+        run: |
+          echo "MOLA_TEST_POSTGRES_URL=$(dev/test-postgres.sh up)" >> "$GITHUB_ENV"
+          echo "MOLA_TEST_POSTGRES_CERTS=$(dev/test-postgres.sh certs)" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}

@@ -20,19 +20,29 @@
 //! then sends `NOTIFY`; watchers `LISTEN` and read new rows from `changes`, and also poll in
 //! case a notification is lost.
 //!
-//! TLS is not supported yet; connect over a trusted network.
+//! ## TLS
+//!
+//! Set [`Config::tls`] to connect with TLS; leave it `None` to connect without. With TLS the
+//! server certificate must chain to a trusted CA and name the host in the URL. The files are
+//! read again when they change, without a restart: new connections use the new files, and
+//! [`Config::max_lifetime`] bounds how long older connections keep the old ones.
+//!
+//! `sslmode` in the URL may be left out. If it is there, `require` needs `tls` set and
+//! `disable` needs it unset; other `ssl*` options from libpq are not read.
 
 mod lease;
 mod listen;
 mod store;
+mod tls;
 
 use std::{str::FromStr, sync::Arc, time::Duration};
 
-use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod};
-use tokio_postgres::NoTls;
+use deadpool_postgres::{Hook, HookError, Manager, ManagerConfig, Pool, RecyclingMethod};
+use tokio_postgres::config::SslMode;
 
 pub use lease::PgLease;
 pub use store::PgStore;
+pub use tls::Tls;
 
 /// Connection settings.
 #[derive(Debug, Clone)]
@@ -47,6 +57,15 @@ pub struct Config {
     pub max_connections: usize,
     /// How often a watcher checks for changes when no notification arrives.
     pub poll_interval: Duration,
+    /// TLS settings; `None` connects without TLS.
+    pub tls: Option<Tls>,
+    /// Connections older than this are closed instead of reused, so new certificates and
+    /// server changes reach every connection within this time.
+    pub max_lifetime: Duration,
+    /// How often the connection that receives change notifications is checked. One that
+    /// does not answer within this time is replaced, so a connection a network device
+    /// dropped without notice does not leave watchers waiting for the poll.
+    pub listen_check: Duration,
 }
 
 impl Config {
@@ -57,6 +76,9 @@ impl Config {
             history: 10_000,
             max_connections: 16,
             poll_interval: Duration::from_secs(1),
+            tls: None,
+            max_lifetime: Duration::from_secs(30 * 60),
+            listen_check: Duration::from_secs(5),
         }
     }
 }
@@ -101,24 +123,58 @@ impl Postgres {
         if !valid_schema(&cfg.schema) {
             return Err(ConnectError(format!("invalid schema name {:?}", cfg.schema)));
         }
-        let pg = tokio_postgres::Config::from_str(&cfg.url).map_err(|e| ConnectError(e.to_string()))?;
+        let mut pg = tokio_postgres::Config::from_str(&cfg.url).map_err(|e| ConnectError(e.to_string()))?;
+        // tokio-postgres reads a missing sslmode as `prefer`, which falls back to plain text.
+        // Only `tls` decides; an explicit sslmode in the URL must agree with it.
+        match (pg.get_ssl_mode(), cfg.tls.is_some()) {
+            (SslMode::Require, false) => {
+                return Err(ConnectError(
+                    "the URL has sslmode=require but Config::tls is not set".into(),
+                ));
+            }
+            (SslMode::Disable, true) => {
+                return Err(ConnectError(
+                    "the URL has sslmode=disable but Config::tls is set".into(),
+                ));
+            }
+            _ => {}
+        }
+        pg.ssl_mode(if cfg.tls.is_some() {
+            SslMode::Require
+        } else {
+            SslMode::Disable
+        });
+        if pg.get_application_name().is_none() {
+            pg.application_name("mola");
+        }
+        let connector =
+            tls::Connector::new(cfg.tls.clone()).map_err(|e| ConnectError(format!("tls: {e}")))?;
+
         let mgr = Manager::from_config(
             pg.clone(),
-            NoTls,
+            connector.clone(),
             ManagerConfig {
                 recycling_method: RecyclingMethod::Fast,
             },
         );
+        let max_lifetime = cfg.max_lifetime;
         let pool = Pool::builder(mgr)
             .max_size(cfg.max_connections.max(1))
+            .pre_recycle(Hook::sync_fn(move |_, metrics| {
+                if metrics.age() >= max_lifetime {
+                    Err(HookError::message("connection reached max_lifetime"))
+                } else {
+                    Ok(())
+                }
+            }))
             .build()
             .map_err(|e| ConnectError(e.to_string()))?;
 
-        let client = pool.get().await.map_err(|e| ConnectError(e.to_string()))?;
+        let client = pool.get().await.map_err(|e| ConnectError(unavailable(e)))?;
         client
             .batch_execute(&migration(&cfg.schema))
             .await
-            .map_err(|e| ConnectError(format!("creating tables: {e}")))?;
+            .map_err(|e| ConnectError(format!("creating tables: {}", unavailable(e))))?;
 
         let channel = channel(&cfg.schema);
         Ok(Self {
@@ -126,7 +182,7 @@ impl Postgres {
                 pool,
                 history: i64::try_from(cfg.history.max(1)).unwrap_or(i64::MAX),
                 poll_interval: cfg.poll_interval,
-                listener: listen::Listener::new(pg, channel),
+                listener: listen::Listener::new(pg, connector, channel, cfg.listen_check),
                 schema: cfg.schema,
             }),
         })
@@ -190,13 +246,81 @@ COMMIT;
     )
 }
 
-pub(crate) fn unavailable(e: impl std::fmt::Display) -> String {
-    e.to_string()
+/// The error and its causes, such as `error performing TLS handshake: invalid peer
+/// certificate: UnknownIssuer`.
+pub(crate) fn unavailable(e: impl std::error::Error) -> String {
+    let mut out = e.to_string();
+    let mut source = e.source();
+    while let Some(cause) = source {
+        let text = cause.to_string();
+        if !out.ends_with(&text) {
+            out.push_str(": ");
+            out.push_str(&text);
+        }
+        source = cause.source();
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
-    use super::valid_schema;
+    use std::path::PathBuf;
+
+    use super::{Config, Postgres, Tls, valid_schema};
+
+    /// Nothing listens here; these settings must fail before connecting.
+    const NOWHERE: &str = "postgres://u:p@127.0.0.1:1/db";
+
+    async fn connect_err(url: &str, tls: Option<Tls>) -> String {
+        let mut cfg = Config::new(url);
+        cfg.tls = tls;
+        Postgres::connect(cfg).await.err().expect("must fail").to_string()
+    }
+
+    #[tokio::test]
+    async fn sslmode_in_the_url_must_agree_with_tls() {
+        let err = connect_err(&format!("{NOWHERE}?sslmode=require"), None).await;
+        assert!(err.contains("sslmode=require"), "{err}");
+        let err = connect_err(&format!("{NOWHERE}?sslmode=disable"), Some(Tls::default())).await;
+        assert!(err.contains("sslmode=disable"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn bad_tls_files_fail_at_startup() {
+        let missing = PathBuf::from("/nonexistent/ca.crt");
+        let not_pem = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
+        for (tls, expect) in [
+            (
+                Tls {
+                    ca_file: Some(missing.clone()),
+                    ..Tls::default()
+                },
+                "/nonexistent/ca.crt",
+            ),
+            (
+                Tls {
+                    ca_file: Some(not_pem.clone()),
+                    ..Tls::default()
+                },
+                "no certificates",
+            ),
+            (
+                Tls {
+                    cert_file: Some(missing.clone()),
+                    ..Tls::default()
+                },
+                "together",
+            ),
+        ] {
+            let err = connect_err(NOWHERE, Some(tls)).await;
+            assert!(err.starts_with("postgres: tls:") && err.contains(expect), "{err}");
+        }
+    }
+
+    #[test]
+    fn without_a_ca_file_the_system_certificates_are_used() {
+        assert!(super::tls::Connector::new(Some(Tls::default())).is_ok());
+    }
 
     #[test]
     fn schema_names() {
