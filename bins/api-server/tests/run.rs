@@ -153,6 +153,19 @@ fn request(method: &str, path: &str, token: Option<&str>, body: Option<Value>) -
     )
 }
 
+/// Waits until `/readyz` answers 200: the store answers and permissions are loaded.
+fn wait_ready(addr: SocketAddr) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let (status, body) = http(addr, "GET", "/readyz", None, None);
+        if status == 200 {
+            return;
+        }
+        assert!(Instant::now() < deadline, "not ready: {status} {body}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Reads from `s` until `needle` appears; panics on timeout or end of stream.
 fn read_until(s: &mut TcpStream, seen: &mut String, needle: &str) {
     let mut buf = [0u8; 4096];
@@ -174,7 +187,7 @@ fn serves_postgres_and_stops_on_sigterm() {
         &config,
         format!(
             "listen = \"127.0.0.1:0\"\n\
-             [auth]\ntoken_file = \"tokens\"\n\
+             [auth]\ntoken_file = \"tokens\"\nadmins = [\"alice\"]\n\
              [store]\nurl = {url:?}\nschema = \"{schema}\"\nmax_connections = 4\n\
              [log]\nlevel = \"info\"\nformat = \"json\"\n"
         ),
@@ -185,17 +198,32 @@ fn serves_postgres_and_stops_on_sigterm() {
     let listening = server.log("listening", Duration::from_secs(30));
     let addr: SocketAddr = listening["addr"].as_str().unwrap().parse().unwrap();
     assert_eq!(listening["tls"], false);
-    // Watches below are served by the cache, which follows Postgres with one watch per kind.
-    let mut kinds: Vec<String> = (0..4)
+    // Watches below are served by the cache, which follows Postgres with one watch per kind,
+    // including the internal kind of service account tokens.
+    let mut kinds: Vec<String> = (0..10)
         .map(|_| {
             let ready = server.log("watch cache ready", Duration::from_secs(30));
             ready["kind"].as_str().unwrap().to_owned()
         })
         .collect();
     kinds.sort();
-    assert_eq!(kinds, ["ApiKey", "Model", "Namespace", "Provider"]);
+    assert_eq!(
+        kinds,
+        [
+            "ApiKey",
+            "ClusterRole",
+            "ClusterRoleBinding",
+            "Model",
+            "Namespace",
+            "Provider",
+            "Role",
+            "RoleBinding",
+            "ServiceAccount",
+            "ServiceAccountToken",
+        ]
+    );
 
-    assert_eq!(http(addr, "GET", "/readyz", None, None).0, 200);
+    wait_ready(addr);
     assert_eq!(http(addr, "GET", "/apis/core/v1/namespaces", None, None).0, 401);
     let (status, body) = http(addr, "GET", "/apis/core/v1/namespaces/default", Some(TOKEN), None);
     assert_eq!(status, 200, "the default namespace exists: {body}");
@@ -387,7 +415,7 @@ fn write_config(dir: &Path, url: &str, schema: &str) -> PathBuf {
     std::fs::write(
         &config,
         format!(
-            "listen = \"127.0.0.1:0\"\n[auth]\ntoken_file = \"tokens\"\n\
+            "listen = \"127.0.0.1:0\"\n[auth]\ntoken_file = \"tokens\"\nadmins = [\"alice\"]\n\
              [store]\nurl = {url:?}\nschema = \"{schema}\"\n[log]\nformat = \"json\"\n"
         ),
     )
@@ -425,7 +453,7 @@ fn waits_for_postgres_that_starts_later() {
     let silent = forward(port, upstream.replace("localhost", "127.0.0.1"));
     let listening = server.log("listening", Duration::from_secs(15));
     let addr: SocketAddr = listening["addr"].as_str().unwrap().parse().unwrap();
-    assert_eq!(http(addr, "GET", "/readyz", None, None).0, 200);
+    wait_ready(addr);
     let (status, body) = http(addr, "GET", "/apis/core/v1/namespaces/default", Some(TOKEN), None);
     assert_eq!(status, 200, "{body}");
 
@@ -465,6 +493,8 @@ fn watch_cache_can_be_turned_off() {
     let mut server = Server::start(&config);
     let listening = server.log("listening", Duration::from_secs(30));
     let addr: SocketAddr = listening["addr"].as_str().unwrap().parse().unwrap();
+    // Ready once permissions are loaded: every kind they are built from is cached.
+    wait_ready(addr);
 
     // Watches still work, straight from Postgres.
     let mut watch = TcpStream::connect(addr).unwrap();
@@ -478,11 +508,26 @@ fn watch_cache_can_be_turned_off() {
     sigterm(&server);
     let status = server.wait(Duration::from_secs(15));
     assert!(status.success(), "exit status {status}");
-    // The output ends with the process.
+    // The output ends with the process. Only the kinds permissions are built from are
+    // cached.
     let lines: Vec<Value> = server.logs.iter().collect();
     assert!(lines.iter().any(|l| l["message"] == "stopped"), "{lines:?}");
-    assert!(
-        !lines.iter().any(|l| l["message"] == "watch cache ready"),
+    let mut cached: Vec<&str> = lines
+        .iter()
+        .filter(|l| l["message"] == "watch cache ready")
+        .map(|l| l["kind"].as_str().unwrap())
+        .collect();
+    cached.sort_unstable();
+    assert_eq!(
+        cached,
+        [
+            "ClusterRole",
+            "ClusterRoleBinding",
+            "Role",
+            "RoleBinding",
+            "ServiceAccount",
+            "ServiceAccountToken",
+        ],
         "{lines:?}"
     );
     drop(server);
@@ -562,4 +607,174 @@ fn postgres_that_never_answers_times_out_and_sigterm_still_works() {
     let status = server.wait(Duration::from_secs(1));
     assert!(status.success(), "exit status {status}");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The server's address once it is listening and ready.
+fn ready_addr(server: &Server) -> SocketAddr {
+    let addr = server.log("listening", Duration::from_secs(30))["addr"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    wait_ready(addr);
+    addr
+}
+
+fn api(addr: SocketAddr, method: &str, path: &str, token: &str, body: Option<Value>) -> (u16, Value) {
+    let (status, body) = http(addr, method, &format!("/apis/core/v1{path}"), Some(token), body);
+    let body = serde_json::from_str(&body).unwrap_or(Value::String(body));
+    (status, body)
+}
+
+#[test]
+fn permissions_over_postgres() {
+    let Some(url) = test_url() else { return };
+    let dir = scratch("rbac");
+    let schema = schema_name() + "r";
+    let config = write_config(&dir, &url, &schema);
+    std::fs::write(dir.join("tokens"), format!("{TOKEN},alice\nbob-token,bob,dev\n")).unwrap();
+    let server = Server::start(&config);
+    let addr = ready_addr(&server);
+
+    // Only the configured admin may do anything at first.
+    let (status, body) = api(
+        addr,
+        "POST",
+        "/namespaces",
+        "bob-token",
+        Some(json!({
+            "apiVersion": "core/v1", "kind": "Namespace", "metadata": { "name": "team" }, "spec": {}
+        })),
+    );
+    assert_eq!(status, 403, "{body}");
+    let (status, body) = api(
+        addr,
+        "POST",
+        "/namespaces",
+        TOKEN,
+        Some(json!({
+            "apiVersion": "core/v1", "kind": "Namespace", "metadata": { "name": "team" }, "spec": {}
+        })),
+    );
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(
+        api(addr, "GET", "/namespaces/team/models", "bob-token", None).0,
+        404
+    );
+    // The built-in roles are stored and readable.
+    let (status, body) = api(addr, "GET", "/clusterroles/view", TOKEN, None);
+    assert_eq!(status, 200, "{body}");
+
+    // Group dev may read team, and the next request already says so.
+    let binding = |name: &str, role: &str, subject: Value| {
+        json!({
+            "apiVersion": "core/v1",
+            "kind": "RoleBinding",
+            "metadata": { "name": name },
+            "spec": { "roleRef": { "kind": "ClusterRole", "name": role }, "subjects": [subject] },
+        })
+    };
+    let devs = binding("devs", "view", json!({ "kind": "Group", "name": "dev" }));
+    let (status, body) = api(addr, "POST", "/namespaces/team/rolebindings", TOKEN, Some(devs));
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(
+        api(addr, "GET", "/namespaces/team/models", "bob-token", None).0,
+        200
+    );
+    let (status, list) = api(addr, "GET", "/namespaces", "bob-token", None);
+    assert_eq!(status, 200);
+    assert_eq!(list["items"].as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(list["items"][0]["metadata"]["name"], "team");
+    let model = json!({
+        "apiVersion": "core/v1",
+        "kind": "Model",
+        "metadata": { "name": "chat" },
+        "spec": { "task": "chat", "targets": [{ "provider": { "name": "up", "model": "m" } }] },
+    });
+    let (status, body) = api(
+        addr,
+        "POST",
+        "/namespaces/team/models",
+        "bob-token",
+        Some(model.clone()),
+    );
+    assert_eq!(status, 403, "{body}");
+
+    // A service account for product code: a token, a binding, and it writes.
+    let sa = json!({ "apiVersion": "core/v1", "kind": "ServiceAccount", "metadata": { "name": "bot" }, "spec": {} });
+    assert_eq!(
+        api(addr, "POST", "/namespaces/team/serviceaccounts", TOKEN, Some(sa)).0,
+        201
+    );
+    let (status, issued) = api(
+        addr,
+        "POST",
+        "/namespaces/team/serviceaccounts/bot/tokens",
+        TOKEN,
+        None,
+    );
+    assert_eq!(status, 201, "{issued}");
+    let sa_token = issued["token"].as_str().unwrap().to_owned();
+    let id = issued["metadata"]["name"].as_str().unwrap().to_owned();
+    let bot = binding("bot", "edit", json!({ "kind": "ServiceAccount", "name": "bot" }));
+    assert_eq!(
+        api(addr, "POST", "/namespaces/team/rolebindings", TOKEN, Some(bot)).0,
+        201
+    );
+    let (status, body) = api(addr, "POST", "/namespaces/team/models", &sa_token, Some(model));
+    assert_eq!(status, 201, "{body}");
+    drop(server);
+    // The token is stored as a hash only, in the object and in the change history.
+    let rows = stored_tokens(&url, &schema);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for row in &rows {
+        assert!(!row.contains(&sa_token) && row.contains("hash"), "{row}");
+    }
+
+    // After a restart: the same permissions, and the token still works until revoked.
+    let server = Server::start(&config);
+    let addr = ready_addr(&server);
+    assert_eq!(
+        api(addr, "GET", "/namespaces/team/models/chat", &sa_token, None).0,
+        200
+    );
+    assert_eq!(
+        api(addr, "GET", "/namespaces/team/models/chat", "bob-token", None).0,
+        200
+    );
+    let path = format!("/namespaces/team/serviceaccounts/bot/tokens/{id}");
+    assert_eq!(api(addr, "DELETE", &path, TOKEN, None).0, 200);
+    assert_eq!(
+        api(addr, "GET", "/namespaces/team/models/chat", &sa_token, None).0,
+        401
+    );
+    drop(server);
+
+    drop_schema(&url, &schema);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The stored token objects, as JSON text.
+fn stored_tokens(url: &str, schema: &str) -> Vec<String> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let (client, conn) = tokio_postgres::connect(url, tokio_postgres::NoTls).await.unwrap();
+        tokio::spawn(conn);
+        client
+            .query(
+                &format!(
+                    "SELECT object::text FROM {schema}.resources WHERE kind = 'ServiceAccountToken' \
+                     UNION ALL SELECT object::text FROM {schema}.changes WHERE kind = 'ServiceAccountToken'"
+                ),
+                &[],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| r.get(0))
+            .collect()
+    })
 }

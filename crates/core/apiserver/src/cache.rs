@@ -18,6 +18,10 @@
 //! in between. Until a kind's cache is ready, watches of that kind go to the store.
 //!
 //! The feeders run until the server shuts down or the routes that own the cache are gone.
+//!
+//! The kinds RBAC is built from (see `rbac::POLICY_KINDS`) are followed even when the cache
+//! is off for API watches: after every change to one of them, the policy is built again from
+//! all of them, once all are ready.
 
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
@@ -32,12 +36,21 @@ use mola_types::Revision;
 use serde_json::Value;
 use tokio::sync::watch;
 
-use crate::{error::ApiError, handlers::event, kinds::KINDS};
+use crate::{
+    error::ApiError,
+    handlers::event,
+    kinds::KINDS,
+    rbac::{POLICY_KINDS, Policy},
+    tokens::TOKEN_KIND,
+};
+
+/// Which objects a watch sends, by namespace (`None` if cluster-wide) and name.
+pub(crate) type Filter = Arc<dyn Fn(Option<&str>, &str) -> bool + Send + Sync>;
 
 /// Watch cache settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WatchCache {
-    /// Off: every API watch opens a store watch of its own.
+    /// Off: every API watch opens a store watch of its own. RBAC still follows its kinds.
     pub enabled: bool,
     /// Changes kept per kind for watches that start from a revision, and the most a watch
     /// may fall behind before it is ended.
@@ -56,6 +69,8 @@ impl Default for WatchCache {
 /// The caches of all kinds.
 pub(crate) struct Caches {
     kinds: HashMap<&'static str, Arc<KindCache>>,
+    /// The policy, built again after each change to a policy kind.
+    policy: watch::Receiver<Arc<Policy>>,
     /// Dropped with the caches, which ends the feeders.
     _alive: watch::Receiver<()>,
 }
@@ -64,24 +79,51 @@ impl Caches {
     /// Starts a feeder per kind. They run until `stop` becomes true or the caches are dropped.
     pub fn start(store: Arc<dyn ResourceStore>, config: &WatchCache, stop: watch::Receiver<bool>) -> Self {
         let (alive_tx, alive) = watch::channel(());
+        let (policy_tx, policy) = watch::channel(Arc::new(Policy::empty()));
+        let all = KINDS.iter().map(|k| k.kind).chain([TOKEN_KIND]);
         let mut kinds = HashMap::new();
-        if config.enabled {
-            for k in KINDS {
-                let cache = Arc::new(KindCache::new(config.history.max(1)));
-                let feeder = feed(k.kind, cache.clone(), store.clone());
-                let stop = stop.clone();
-                let alive_tx = alive_tx.clone();
-                tokio::spawn(async move {
-                    tokio::select! {
-                        () = feeder => {}
-                        () = crate::stopping(stop) => {}
-                        () = alive_tx.closed() => {}
-                    }
-                });
-                kinds.insert(k.kind, cache);
+        for kind in all {
+            let for_policy = POLICY_KINDS.contains(&kind);
+            let serve = config.enabled && KINDS.iter().any(|k| k.kind == kind);
+            if serve || for_policy {
+                kinds.insert(kind, Arc::new(KindCache::new(config.history.max(1), serve)));
             }
         }
-        Self { kinds, _alive: alive }
+        let policy_caches: Arc<Vec<(&'static str, Arc<KindCache>)>> =
+            Arc::new(POLICY_KINDS.iter().map(|k| (*k, kinds[k].clone())).collect());
+        let rebuild: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let mut objects = HashMap::new();
+            for (kind, cache) in policy_caches.iter() {
+                match cache.snapshot() {
+                    Some(objs) => objects.insert(*kind, objs),
+                    // Keep the last policy until every kind follows the store again.
+                    None => return,
+                };
+            }
+            policy_tx.send_replace(Arc::new(Policy::build(&objects)));
+        });
+        for (kind, cache) in &kinds {
+            let after = POLICY_KINDS.contains(kind).then(|| rebuild.clone());
+            let feeder = feed(kind, cache.clone(), store.clone(), after);
+            let stop = stop.clone();
+            let alive_tx = alive_tx.clone();
+            tokio::spawn(async move {
+                tokio::select! {
+                    () = feeder => {}
+                    () = crate::stopping(stop) => {}
+                    () = alive_tx.closed() => {}
+                }
+            });
+        }
+        Self {
+            kinds,
+            policy,
+            _alive: alive,
+        }
+    }
+
+    pub fn policy(&self) -> watch::Receiver<Arc<Policy>> {
+        self.policy.clone()
     }
 
     /// A watch served from the cache, or `None` if the caller must watch the store: the cache
@@ -89,10 +131,10 @@ impl Caches {
     pub fn subscribe(
         &self,
         kind: &str,
-        namespace: Option<String>,
+        filter: Filter,
         from: Option<Revision>,
     ) -> Option<impl Stream<Item = Bytes> + Send + 'static> {
-        self.kinds.get(kind)?.subscribe(namespace, from)
+        self.kinds.get(kind).filter(|c| c.serve)?.subscribe(filter, from)
     }
 }
 
@@ -100,6 +142,7 @@ struct Event {
     revision: Revision,
     kind: ChangeKind,
     namespace: Option<String>,
+    name: String,
     object: Value,
 }
 
@@ -122,6 +165,8 @@ struct State {
 
 struct KindCache {
     history: usize,
+    /// Serves API watches; otherwise it only feeds the policy.
+    serve: bool,
     state: RwLock<State>,
     /// Bumped after every change to `state`.
     changed: watch::Sender<u64>,
@@ -142,9 +187,10 @@ fn key_of(obj: &Value) -> Key {
 }
 
 impl KindCache {
-    fn new(history: usize) -> Self {
+    fn new(history: usize, serve: bool) -> Self {
         Self {
             history,
+            serve,
             state: RwLock::new(State {
                 ready: false,
                 generation: 0,
@@ -160,6 +206,12 @@ impl KindCache {
     fn update(&self, f: impl FnOnce(&mut State)) {
         f(&mut self.state.write().unwrap_or_else(|e| e.into_inner()));
         self.changed.send_modify(|n| *n += 1);
+    }
+
+    /// The current objects, if the cache follows the store.
+    fn snapshot(&self) -> Option<Vec<Value>> {
+        let st = self.state.read().unwrap_or_else(|e| e.into_inner());
+        st.ready.then(|| st.objects.values().cloned().collect())
     }
 
     /// Starts following the store from a list. The cache is new or was lost, so it holds
@@ -195,10 +247,12 @@ impl KindCache {
                     st.objects.insert(key, object.clone());
                 }
             }
+            let (_, name) = key_of(&object);
             st.events.push_back(Event {
                 revision,
                 kind,
                 namespace: namespace_of(&object),
+                name,
                 object,
             });
             while st.events.len() > history {
@@ -212,7 +266,7 @@ impl KindCache {
 
     fn subscribe(
         self: &Arc<Self>,
-        namespace: Option<String>,
+        filter: Filter,
         from: Option<Revision>,
     ) -> Option<impl Stream<Item = Bytes> + Send + 'static> {
         let rx = self.changed.subscribe();
@@ -225,8 +279,9 @@ impl KindCache {
             Some(rev) if rev < st.floor => return None,
             Some(rev) => rev,
             None => {
-                for obj in st.objects.values() {
-                    if namespace.is_none() || namespace_of(obj) == namespace {
+                for ((ns, name), obj) in &st.objects {
+                    let ns = Some(ns.as_str()).filter(|n| !n.is_empty());
+                    if filter(ns, name) {
                         pending.push_back(event("ADDED", obj.clone()));
                     }
                 }
@@ -237,7 +292,7 @@ impl KindCache {
             cache: self.clone(),
             generation: st.generation,
             last,
-            namespace,
+            filter,
             rx,
             pending,
             done: false,
@@ -255,7 +310,7 @@ struct Subscriber {
     generation: u64,
     /// The newest revision looked at, matching or not.
     last: Revision,
-    namespace: Option<String>,
+    filter: Filter,
     rx: watch::Receiver<u64>,
     pending: VecDeque<Bytes>,
     done: bool,
@@ -296,7 +351,7 @@ impl Subscriber {
                 }
                 let start = st.events.partition_point(|e| e.revision <= self.last);
                 for e in st.events.range(start..) {
-                    if self.namespace.is_none() || e.namespace == self.namespace {
+                    if (self.filter)(e.namespace.as_deref(), &e.name) {
                         let kind = match e.kind {
                             ChangeKind::Added => "ADDED",
                             ChangeKind::Modified => "MODIFIED",
@@ -338,8 +393,19 @@ impl Retry {
     }
 }
 
-/// Keeps one kind's cache following the store. Never returns; the caller drops it to stop.
-async fn feed(kind: &'static str, cache: Arc<KindCache>, store: Arc<dyn ResourceStore>) {
+/// Keeps one kind's cache following the store, calling `after` after every change to it.
+/// Never returns; the caller drops it to stop.
+async fn feed(
+    kind: &'static str,
+    cache: Arc<KindCache>,
+    store: Arc<dyn ResourceStore>,
+    after: Option<Arc<dyn Fn() + Send + Sync>>,
+) {
+    let after = || {
+        if let Some(f) = &after {
+            f();
+        }
+    };
     let q = Query {
         kind: kind.into(),
         namespace: None,
@@ -367,11 +433,13 @@ async fn feed(kind: &'static str, cache: Arc<KindCache>, store: Arc<dyn Resource
             "watch cache ready"
         );
         cache.reset(listed.items, listed.revision);
+        after();
         let mut applied = false;
         let why = loop {
             match changes.next().await {
                 Some(Ok(c)) => {
                     cache.apply(c.kind, c.object, c.revision);
+                    after();
                     applied = true;
                 }
                 Some(Err(e)) => break e.to_string(),

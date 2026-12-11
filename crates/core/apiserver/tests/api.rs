@@ -14,7 +14,26 @@ async fn health_needs_no_token() {
     let api = app();
     let (status, body) = api.send(request(Method::GET, "/healthz", None, None)).await;
     assert_eq!((status, body), (StatusCode::OK, json!("ok\n")));
-    let (status, _) = api.send(request(Method::GET, "/readyz", None, None)).await;
+    wait_ready(&api).await;
+}
+
+#[tokio::test]
+async fn not_ready_until_permissions_load() {
+    let store = std::sync::Arc::new(Flaky::default());
+    // The cache never follows the store, so permissions never load; the store itself works.
+    store.no_watch.store(true, std::sync::atomic::Ordering::SeqCst);
+    let api = app_with(store.clone());
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let (status, body) = api.send(request(Method::GET, "/readyz", None, None)).await;
+    assert_eq!(
+        (status, body),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!("permissions are still loading\n")
+        )
+    );
+    // Admins from the configuration do not need them.
+    let (status, _) = api.get("/namespaces").await;
     assert_eq!(status, StatusCode::OK);
 }
 
@@ -474,8 +493,7 @@ async fn store_outage_is_503() {
     assert_eq!(body["reason"], "Unavailable");
 
     store.down.store(false, std::sync::atomic::Ordering::SeqCst);
-    let (status, _) = api.send(request(Method::GET, "/readyz", None, None)).await;
-    assert_eq!(status, StatusCode::OK);
+    wait_ready(&api).await;
 }
 
 #[tokio::test]

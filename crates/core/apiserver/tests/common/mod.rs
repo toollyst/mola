@@ -9,7 +9,7 @@ use axum::{
     http::{Method, Request, StatusCode, header},
 };
 use http_body_util::BodyExt;
-use mola_apiserver::{App, Tokens, WatchCache};
+use mola_apiserver::{Admins, App, Options, Tokens, WatchCache};
 use mola_fakes::MemStore;
 use mola_parts::resource_store::{ChangeStream, Listed, Query, ResKey, ResourceStore, StoreError};
 use mola_types::Revision;
@@ -19,7 +19,20 @@ use tower::ServiceExt;
 pub const TOKEN: &str = "t0ken";
 pub const PREFIX: &str = "/apis/core/v1";
 
-/// An app over an in-memory store with one token, `TOKEN`, for user `alice`.
+/// `TOKEN`, for user `alice`.
+pub fn tokens() -> Tokens {
+    Tokens::fixed([(TOKEN, "alice")])
+}
+
+/// `alice` is an admin, so tests that are not about permissions are not stopped by them.
+pub fn options() -> Options {
+    Options {
+        admins: Admins::new(["alice"]).unwrap(),
+        ..Options::default()
+    }
+}
+
+/// An app over an in-memory store with one token, `TOKEN`, for admin `alice`.
 pub fn app() -> Api {
     app_with(Arc::new(MemStore::new()))
 }
@@ -29,7 +42,11 @@ pub fn app_with(store: Arc<dyn ResourceStore>) -> Api {
 }
 
 pub fn app_with_cache(store: Arc<dyn ResourceStore>, cache: &WatchCache) -> Api {
-    let app = App::with_watch_cache(store, Tokens::fixed([(TOKEN, "alice")]), cache);
+    let options = Options {
+        watch_cache: cache.clone(),
+        ..options()
+    };
+    let app = App::new(store, tokens(), options);
     Api { router: app.router() }
 }
 
@@ -42,6 +59,21 @@ pub fn app_without_cache(store: Arc<dyn ResourceStore>) -> Api {
             ..WatchCache::default()
         },
     )
+}
+
+/// Waits until `/readyz` says 200: the store answers and permissions are loaded.
+pub async fn wait_ready(api: &Api) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let (status, _) = api.send(request(Method::GET, "/readyz", None, None)).await;
+            if status == StatusCode::OK {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("not ready within 10s");
 }
 
 /// The collection of every kind, across namespaces.
@@ -85,6 +117,35 @@ impl Api {
         (status, value)
     }
 
+    /// A request with `token`, under `/apis/core/v1`.
+    pub async fn call_as(
+        &self,
+        token: &str,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        self.send(request(method, &format!("{PREFIX}{path}"), Some(token), body))
+            .await
+    }
+
+    /// The status of a request with `token`, without reading the body: also for watches.
+    pub async fn status_as(
+        &self,
+        token: &str,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> StatusCode {
+        let req = request(method, &format!("{PREFIX}{path}"), Some(token), body);
+        self.router
+            .clone()
+            .oneshot(req)
+            .await
+            .expect("infallible")
+            .status()
+    }
+
     /// A request with the test token, under `/apis/core/v1`.
     pub async fn call(&self, method: Method, path: &str, body: Option<Value>) -> (StatusCode, Value) {
         self.send(request(method, &format!("{PREFIX}{path}"), Some(TOKEN), body))
@@ -116,7 +177,12 @@ impl Api {
 
     /// Opens a watch and returns a reader over its JSON lines.
     pub async fn watch(&self, path: &str) -> Lines {
-        let req = request(Method::GET, &format!("{PREFIX}{path}"), Some(TOKEN), None);
+        self.watch_as(TOKEN, path).await
+    }
+
+    /// Opens a watch with `token`.
+    pub async fn watch_as(&self, token: &str, path: &str) -> Lines {
+        let req = request(Method::GET, &format!("{PREFIX}{path}"), Some(token), None);
         let res = self.router.clone().oneshot(req).await.expect("infallible");
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(res.headers()[header::CONTENT_TYPE], "application/x-ndjson");
@@ -255,6 +321,10 @@ pub struct Flaky {
     pub down: std::sync::atomic::AtomicBool,
     /// Watch streams end with this error after the store's own changes.
     pub watch_error: std::sync::Mutex<Option<StoreError>>,
+    /// `watch` fails with `Unavailable`; the rest works.
+    pub no_watch: std::sync::atomic::AtomicBool,
+    /// `list` and `watch` of this kind fail with `Unavailable`.
+    pub broken_kind: std::sync::Mutex<Option<String>>,
     /// Calls of `watch` and `list`, failed ones included.
     pub watches: std::sync::atomic::AtomicUsize,
     pub lists: std::sync::atomic::AtomicUsize,
@@ -267,6 +337,13 @@ impl Flaky {
 
     pub fn list_calls(&self) -> usize {
         self.lists.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn check_kind(&self, q: &Query) -> Result<(), StoreError> {
+        if self.broken_kind.lock().unwrap().as_deref() == Some(q.kind.as_str()) {
+            return Err(StoreError::Unavailable(format!("{} is broken", q.kind)));
+        }
+        Ok(())
     }
 
     fn check(&self) -> Result<(), StoreError> {
@@ -305,6 +382,7 @@ impl ResourceStore for Flaky {
     async fn list(&self, q: &Query) -> Result<Listed, StoreError> {
         self.lists.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.check()?;
+        self.check_kind(q)?;
         self.inner.list(q).await
     }
 
@@ -322,6 +400,10 @@ impl ResourceStore for Flaky {
         use futures::StreamExt;
         self.watches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.check()?;
+        self.check_kind(q)?;
+        if self.no_watch.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(StoreError::Unavailable("watch refused".into()));
+        }
         let changes = self.inner.watch(q, from).await?;
         match self.watch_error.lock().unwrap().clone() {
             // The error comes after one change.

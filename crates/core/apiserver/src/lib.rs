@@ -17,6 +17,12 @@
 //! [`WatchCache`]). Paths are listed in the `paths` module. Invalid objects get 422 with the rejected fields.
 //! Every request under `/apis/` needs a bearer token (see [`Tokens`]); `/healthz` and
 //! `/readyz` do not.
+//!
+//! Access is controlled as in Kubernetes RBAC: Roles and ClusterRoles hold rules, and
+//! RoleBindings and ClusterRoleBindings give them to users, groups and ServiceAccounts.
+//! The ClusterRoles `cluster-admin`, `admin`, `edit` and `view` are built in. Users and
+//! groups in [`Options::admins`] may do everything, so the first bindings can be made.
+//! `POST /apis/core/v1/accessreviews` tells whether someone may do something.
 
 mod auth;
 mod cache;
@@ -25,7 +31,9 @@ mod files;
 mod handlers;
 mod kinds;
 mod paths;
+mod rbac;
 mod tls;
+mod tokens;
 
 use std::{future::Future, sync::Arc, time::Duration};
 
@@ -45,7 +53,7 @@ use mola_parts::resource_store::{ResourceStore, StoreError};
 use serde_json::json;
 use tokio::{net::TcpListener, sync::watch};
 
-pub use auth::{Tokens, User};
+pub use auth::{Admins, Tokens, User};
 pub use cache::WatchCache;
 pub use tls::ServerTls;
 
@@ -55,6 +63,16 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const HEADER_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long shutdown waits for requests in flight.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(30);
+/// How often the token file is checked for changes, so open watches of revoked tokens end.
+const TOKEN_FILE_CHECK: Duration = Duration::from_secs(1);
+
+/// Settings of an [`App`].
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    pub watch_cache: WatchCache,
+    /// Allowed everything without a binding.
+    pub admins: Admins,
+}
 
 /// The API server: routes and the state behind them.
 pub struct App {
@@ -63,23 +81,23 @@ pub struct App {
 }
 
 impl App {
-    /// With the default [`WatchCache`]. Needs a Tokio runtime: the cache starts here.
-    pub fn new(store: Arc<dyn ResourceStore>, tokens: Tokens) -> Self {
-        Self::with_watch_cache(store, tokens, &WatchCache::default())
-    }
-
-    pub fn with_watch_cache(store: Arc<dyn ResourceStore>, tokens: Tokens, cache: &WatchCache) -> Self {
+    /// Needs a Tokio runtime: the watch cache starts here. Run [`ensure_defaults`] on the
+    /// store too.
+    pub fn new(store: Arc<dyn ResourceStore>, tokens: Tokens, options: Options) -> Self {
         let (stop, stop_rx) = watch::channel(false);
-        let caches = cache::Caches::start(store.clone(), cache, stop_rx.clone());
+        let caches = cache::Caches::start(store.clone(), &options.watch_cache, stop_rx.clone());
+        let files = watch_token_file(tokens.clone(), stop_rx.clone());
+        let access = auth::Access::new(tokens, options.admins, caches.policy(), files);
         let api = Arc::new(handlers::Api {
             store,
             caches,
+            access: access.clone(),
             stop: stop_rx,
         });
         let resources = Router::new()
             .route("/apis/core/v1/{*rest}", any(handlers::resources))
             .with_state(api.clone())
-            .layer(middleware::from_fn_with_state(tokens, auth::require));
+            .layer(middleware::from_fn_with_state(access, auth::require));
         let router = Router::new()
             .route("/healthz", get(|| async { "ok\n" }))
             .route("/readyz", get(handlers::ready))
@@ -176,8 +194,30 @@ async fn stopping(mut stop: watch::Receiver<bool>) {
     }
 }
 
-/// Creates the `default` namespace if it does not exist.
-pub async fn ensure_default_namespace(store: &dyn ResourceStore) -> Result<(), StoreError> {
+/// Bumps a counter whenever the token file is reloaded, until shutdown or until nobody
+/// listens.
+fn watch_token_file(tokens: Tokens, stop: watch::Receiver<bool>) -> watch::Receiver<u64> {
+    let (tx, rx) = watch::channel(tokens.version());
+    tokio::spawn(async move {
+        let check = async {
+            loop {
+                tokio::time::sleep(TOKEN_FILE_CHECK).await;
+                let version = tokens.version();
+                tx.send_if_modified(|v| std::mem::replace(v, version) != version);
+            }
+        };
+        tokio::select! {
+            () = check => {}
+            () = stopping(stop) => {}
+            () = tx.closed() => {}
+        }
+    });
+    rx
+}
+
+/// Creates the `default` namespace if it does not exist, and stores the built-in
+/// ClusterRoles as this version defines them, so they can be listed and read.
+pub async fn ensure_defaults(store: &dyn ResourceStore) -> Result<(), StoreError> {
     let ns = json!({
         "apiVersion": mola_types::API_VERSION,
         "kind": "Namespace",
@@ -185,9 +225,33 @@ pub async fn ensure_default_namespace(store: &dyn ResourceStore) -> Result<(), S
         "spec": {},
     });
     match store.create(ns).await {
-        Ok(_) | Err(StoreError::AlreadyExists(_)) => Ok(()),
-        Err(e) => Err(e),
+        Ok(_) | Err(StoreError::AlreadyExists(_)) => {}
+        Err(e) => return Err(e),
     }
+    for (name, rules) in rbac::builtin_roles() {
+        let role = serde_json::to_value(mola_types::ClusterRole::new(
+            mola_types::ObjectMeta::named(name),
+            mola_types::RoleSpec { rules },
+        ))
+        .expect("a role serializes");
+        let key = mola_parts::resource_store::ResKey {
+            kind: "ClusterRole".into(),
+            namespace: None,
+            name: name.into(),
+        };
+        match store.get(&key).await? {
+            None => match store.create(role).await {
+                Ok(_) | Err(StoreError::AlreadyExists(_)) => {}
+                Err(e) => return Err(e),
+            },
+            Some(stored) if stored["spec"] != role["spec"] => match store.update(role, None).await {
+                Ok(_) | Err(StoreError::NotFound(_)) => {}
+                Err(e) => return Err(e),
+            },
+            Some(_) => {}
+        }
+    }
+    Ok(())
 }
 
 /// Logs each request: failures at `warn`, the rest at `debug`.
@@ -198,7 +262,7 @@ async fn log_request(req: Request, next: Next) -> Response {
     let res = next.run(req).await;
     let status = res.status().as_u16();
     let ms = started.elapsed().as_millis() as u64;
-    let user = res.extensions().get::<User>().map(|u| u.0.clone());
+    let user = res.extensions().get::<User>().map(|u| u.name.clone());
     if res.status().is_server_error() {
         tracing::warn!(%method, %path, status, ms, user, "request failed");
     } else {

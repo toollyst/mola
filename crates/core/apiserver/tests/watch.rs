@@ -415,13 +415,19 @@ async fn store_error_mid_stream_is_the_last_line() {
 async fn with_the_cache_off_every_watch_opens_a_store_watch() {
     let store = Arc::new(Flaky::default());
     let api = app_without_cache(store.clone());
+    // Permissions still follow the store; nothing else does.
+    wait_ready(&api).await;
     tokio::time::sleep(Duration::from_millis(50)).await;
-    assert_eq!((store.watch_calls(), store.list_calls()), (0, 0));
+    let (watches, lists) = (store.watch_calls(), store.list_calls());
+    assert_eq!((watches, lists), (6, 6), "one watch per kind RBAC is built from");
     let _a = api.watch("/namespaces?watch=true").await;
     let _b = api.watch("/namespaces?watch=true").await;
     let _c = api.watch("/models?watch=true&revision=0").await;
     // Without a revision a watch lists first.
-    assert_eq!((store.watch_calls(), store.list_calls()), (3, 2));
+    assert_eq!(
+        (store.watch_calls(), store.list_calls()),
+        (watches + 3, lists + 2)
+    );
 }
 
 #[tokio::test]

@@ -8,7 +8,8 @@
 //! key_file = "/etc/mola/tls/server.key"
 //!
 //! [auth]
-//! token_file = "/etc/mola/tokens"  # `token,user` per line
+//! token_file = "/etc/mola/tokens"  # `token,user` or `token,user,group1;group2` per line
+//! admins = ["alice", "group:ops"]  # optional: allowed everything without a binding
 //!
 //! [store]
 //! url = "postgres://mola:secret@db.internal/mola"
@@ -91,6 +92,9 @@ pub struct ServerTls {
 #[serde(deny_unknown_fields)]
 pub struct Auth {
     pub token_file: PathBuf,
+    /// Users, and groups as `group:name`.
+    #[serde(default)]
+    pub admins: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -184,6 +188,7 @@ impl Config {
         if config.store.op_timeout_ms == Some(0) {
             return Err("store.op_timeout_ms must be greater than 0".into());
         }
+        mola_apiserver::Admins::new(&config.auth.admins).map_err(|e| format!("auth.admins: {e}"))?;
         if config.watch_cache.history == 0 {
             return Err("watch_cache.history must be greater than 0".into());
         }
@@ -233,6 +238,7 @@ mod tests {
         assert_eq!(c.log.format, LogFormat::Text);
         assert_eq!(c.store.schema, None);
         assert!(c.watch_cache.enabled);
+        assert!(c.auth.admins.is_empty());
         assert_eq!(
             mola_apiserver::WatchCache::from(&c.watch_cache),
             mola_apiserver::WatchCache::default()
@@ -249,6 +255,7 @@ mod tests {
             key_file = "tls/server.key"
             [auth]
             token_file = "tokens"
+            admins = ["alice", "group:ops"]
             [store]
             url = "postgres://localhost/mola"
             schema = "prod"
@@ -267,6 +274,7 @@ mod tests {
         .unwrap();
         assert_eq!(c.listen.port(), 7443);
         assert_eq!(c.store.schema.as_deref(), Some("prod"));
+        assert_eq!(c.auth.admins, ["alice", "group:ops"]);
         assert_eq!(c.store.max_connections, Some(4));
         assert_eq!(c.store.op_timeout_ms, Some(2500));
         assert_eq!(c.log.format, LogFormat::Json);
@@ -317,6 +325,8 @@ mod tests {
         }
         let no_time = MINIMAL.replace("[store]", "[store]\nop_timeout_ms = 0");
         assert!(Config::parse(&no_time).unwrap_err().contains("op_timeout_ms"));
+        let bad_admin = MINIMAL.replace("[store]", "admins = [\"group:\"]\n[store]");
+        assert!(Config::parse(&bad_admin).unwrap_err().contains("auth.admins"));
         let no_history = format!("{MINIMAL}\n[watch_cache]\nhistory = 0");
         assert!(
             Config::parse(&no_history)

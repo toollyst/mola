@@ -4,7 +4,9 @@ use schemars::{JsonSchema, generate::SchemaSettings};
 use serde_json::{Value, json};
 
 use crate::meta::{API_VERSION, Resource};
-use crate::resources::{ApiKey, Model, Namespace, Provider};
+use crate::resources::{
+    ApiKey, ClusterRole, ClusterRoleBinding, Model, Namespace, Provider, Role, RoleBinding, ServiceAccount,
+};
 
 /// OpenAPI 3.1 document with every resource under `components.schemas`.
 ///
@@ -21,6 +23,11 @@ pub fn document() -> Value {
     add::<Provider>(&mut generator, &mut kinds);
     add::<Model>(&mut generator, &mut kinds);
     add::<ApiKey>(&mut generator, &mut kinds);
+    add::<Role>(&mut generator, &mut kinds);
+    add::<ClusterRole>(&mut generator, &mut kinds);
+    add::<RoleBinding>(&mut generator, &mut kinds);
+    add::<ClusterRoleBinding>(&mut generator, &mut kinds);
+    add::<ServiceAccount>(&mut generator, &mut kinds);
 
     let mut schemas = generator.take_definitions(true);
     for (name, kind, scope) in kinds {

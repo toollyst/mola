@@ -111,8 +111,8 @@ async fn run(config: Config) -> Result<(), String> {
     else {
         return Ok(());
     };
-    let created = retry("create the default namespace", &mut signal, || async {
-        mola_apiserver::ensure_default_namespace(&*store)
+    let created = retry("create the defaults", &mut signal, || async {
+        mola_apiserver::ensure_defaults(&*store)
             .await
             .map_err(store_failure)
     })
@@ -126,7 +126,11 @@ async fn run(config: Config) -> Result<(), String> {
         .map_err(|e| format!("cannot listen on {}: {e}", config.listen))?;
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
     tracing::info!(%addr, tls = tls.is_some(), version = env!("CARGO_PKG_VERSION"), "listening");
-    App::with_watch_cache(store, tokens, &(&config.watch_cache).into())
+    let options = mola_apiserver::Options {
+        watch_cache: (&config.watch_cache).into(),
+        admins: mola_apiserver::Admins::new(&config.auth.admins)?,
+    };
+    App::new(store, tokens, options)
         .serve(listener, tls.as_ref(), signal)
         .await
 }

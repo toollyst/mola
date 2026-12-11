@@ -14,7 +14,7 @@ use hyper::{
     header,
 };
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use mola_apiserver::{App, ServerTls, Tokens};
+use mola_apiserver::{App, ServerTls};
 use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, DnType, IsCa, KeyPair};
 use rustls::{
     ClientConfig, RootCertStore,
@@ -101,7 +101,7 @@ async fn line(body: &mut Incoming, buf: &mut Vec<u8>) -> Option<String> {
 #[tokio::test]
 async fn shutdown_ends_watches_and_finishes_requests_in_flight() {
     let store = Arc::new(Flaky::default());
-    let app = App::new(store.clone(), Tokens::fixed([(TOKEN, "alice")]));
+    let app = App::new(store.clone(), tokens(), options());
     let server = start(app, None).await;
 
     let mut watcher = plain(server.addr).await;
@@ -160,7 +160,7 @@ async fn shutdown_ends_watches_and_finishes_requests_in_flight() {
 #[tokio::test]
 async fn shutdown_ends_cached_watches_and_stops_the_cache() {
     let store = Arc::new(Flaky::default());
-    let app = App::new(store.clone(), Tokens::fixed([(TOKEN, "alice")]));
+    let app = App::new(store.clone(), tokens(), options());
     // Routes kept past shutdown keep the cache's state, not its feeders.
     let routes = Api { router: app.router() };
     wait_for_cache(&routes, &store).await;
@@ -194,7 +194,7 @@ async fn shutdown_ends_cached_watches_and_stops_the_cache() {
 
 #[tokio::test]
 async fn plain_http_serves_the_api() {
-    let app = App::new(Arc::new(Flaky::default()), Tokens::fixed([(TOKEN, "alice")]));
+    let app = App::new(Arc::new(Flaky::default()), tokens(), options());
     let server = start(app, None).await;
     let mut send = plain(server.addr).await;
     let (status, body) = text(send.send_request(get("/healthz")).await.unwrap()).await;
@@ -291,7 +291,7 @@ async fn tls_serves_new_certificates_without_restart() {
     };
     let first = pki("first CA");
     install(&tls, &first);
-    let app = App::new(Arc::new(Flaky::default()), Tokens::fixed([(TOKEN, "alice")]));
+    let app = App::new(Arc::new(Flaky::default()), tokens(), options());
     let server = start(app, Some(tls.clone())).await;
 
     let mut old = tls_http1(server.addr, &first.ca).await;
@@ -367,7 +367,7 @@ async fn tls_files_must_load_at_start() {
         cert_file: dir.join("missing.crt"),
         key_file: dir.join("missing.key"),
     };
-    let app = App::new(Arc::new(Flaky::default()), Tokens::fixed([(TOKEN, "alice")]));
+    let app = App::new(Arc::new(Flaky::default()), tokens(), options());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let err = app
         .serve(listener, Some(&tls), std::future::pending())
@@ -378,7 +378,7 @@ async fn tls_files_must_load_at_start() {
     let ca = pki("ca");
     std::fs::write(&tls.cert_file, &ca.cert_pem).unwrap();
     std::fs::write(&tls.key_file, pki("other").key_pem).unwrap();
-    let app = App::new(Arc::new(Flaky::default()), Tokens::fixed([(TOKEN, "alice")]));
+    let app = App::new(Arc::new(Flaky::default()), tokens(), options());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let err = app
         .serve(listener, Some(&tls), std::future::pending())

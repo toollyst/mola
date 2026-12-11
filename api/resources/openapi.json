@@ -101,6 +101,105 @@
         },
         "type": "object"
       },
+      "BindingSpec": {
+        "properties": {
+          "roleRef": {
+            "$ref": "#/components/schemas/RoleRef",
+            "description": "The role given. Cannot change after create: delete and create the binding instead."
+          },
+          "subjects": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Subject"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "roleRef"
+        ],
+        "type": "object"
+      },
+      "ClusterBindingSpec": {
+        "$ref": "#/components/schemas/BindingSpec",
+        "description": "A [`BindingSpec`] that applies everywhere: it can only give a ClusterRole, and service\naccount subjects must name their namespace."
+      },
+      "ClusterRole": {
+        "description": "Rules that apply in one namespace or everywhere, depending on how they are bound.",
+        "properties": {
+          "apiVersion": {
+            "const": "core/v1",
+            "type": "string"
+          },
+          "kind": {
+            "const": "ClusterRole",
+            "type": "string"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/ObjectMeta"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/RoleSpec"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "apiVersion",
+          "kind",
+          "metadata",
+          "spec"
+        ],
+        "type": "object",
+        "x-mola-kind": "ClusterRole",
+        "x-mola-scope": "Cluster"
+      },
+      "ClusterRoleBinding": {
+        "description": "Gives a ClusterRole to subjects everywhere.",
+        "properties": {
+          "apiVersion": {
+            "const": "core/v1",
+            "type": "string"
+          },
+          "kind": {
+            "const": "ClusterRoleBinding",
+            "type": "string"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/ObjectMeta"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/ClusterBindingSpec"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "apiVersion",
+          "kind",
+          "metadata",
+          "spec"
+        ],
+        "type": "object",
+        "x-mola-kind": "ClusterRoleBinding",
+        "x-mola-scope": "Cluster"
+      },
       "Condition": {
         "description": "A status condition, as in Kubernetes: one observed fact with when it last changed.",
         "properties": {
@@ -301,6 +400,10 @@
         },
         "type": "object"
       },
+      "NoStatus": {
+        "description": "No status yet.",
+        "type": "object"
+      },
       "ObjectMeta": {
         "description": "Metadata of a resource. Users set `name`, `namespace` and `labels`; the store sets the rest.",
         "properties": {
@@ -357,6 +460,37 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "PolicyRule": {
+        "description": "Allows every verb in `verbs` on every resource in `resources`.",
+        "properties": {
+          "resourceNames": {
+            "description": "Only resources with these names. Empty means every name. A rule with names never\nallows `list`, `watch` or `create`, which do not name one resource.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "resources": {
+            "description": "From [`RESOURCES`], `*`, or `*/status`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "verbs": {
+            "description": "From [`VERBS`], or `*`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "verbs",
+          "resources"
         ],
         "type": "object"
       },
@@ -460,6 +594,111 @@
         "pattern": "^[0-9]+$",
         "type": "string"
       },
+      "Role": {
+        "description": "Rules that apply in the role's namespace, once bound there.",
+        "properties": {
+          "apiVersion": {
+            "const": "core/v1",
+            "type": "string"
+          },
+          "kind": {
+            "const": "Role",
+            "type": "string"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/ObjectMeta"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/RoleSpec"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "apiVersion",
+          "kind",
+          "metadata",
+          "spec"
+        ],
+        "type": "object",
+        "x-mola-kind": "Role",
+        "x-mola-scope": "Namespaced"
+      },
+      "RoleBinding": {
+        "description": "Gives a Role of the same namespace, or a ClusterRole, to subjects in this namespace.",
+        "properties": {
+          "apiVersion": {
+            "const": "core/v1",
+            "type": "string"
+          },
+          "kind": {
+            "const": "RoleBinding",
+            "type": "string"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/ObjectMeta"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/BindingSpec"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "apiVersion",
+          "kind",
+          "metadata",
+          "spec"
+        ],
+        "type": "object",
+        "x-mola-kind": "RoleBinding",
+        "x-mola-scope": "Namespaced"
+      },
+      "RoleRef": {
+        "properties": {
+          "kind": {
+            "description": "`Role` (only in a RoleBinding, from the same namespace) or `ClusterRole`.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
+      "RoleSpec": {
+        "properties": {
+          "rules": {
+            "default": [],
+            "description": "What the role allows; a request is allowed if any rule allows it.",
+            "items": {
+              "$ref": "#/components/schemas/PolicyRule"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "SecretKeyRef": {
         "description": "One key of one secret, read from the Secrets part at use time.",
         "properties": {
@@ -474,6 +713,72 @@
         "required": [
           "name",
           "key"
+        ],
+        "type": "object"
+      },
+      "ServiceAccount": {
+        "description": "An identity for programs, such as product code using the SDK. It authenticates with\ntokens issued at `serviceaccounts/{name}/tokens` and gets permissions from bindings\nwhose subject is `ServiceAccount` with its name and namespace.",
+        "properties": {
+          "apiVersion": {
+            "const": "core/v1",
+            "type": "string"
+          },
+          "kind": {
+            "const": "ServiceAccount",
+            "type": "string"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/ObjectMeta"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/ServiceAccountSpec"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "apiVersion",
+          "kind",
+          "metadata",
+          "spec"
+        ],
+        "type": "object",
+        "x-mola-kind": "ServiceAccount",
+        "x-mola-scope": "Namespaced"
+      },
+      "ServiceAccountSpec": {
+        "description": "Nothing to set yet; a service account is its name.",
+        "type": "object"
+      },
+      "Subject": {
+        "description": "Who a binding gives its role to.",
+        "properties": {
+          "kind": {
+            "description": "`User`, `Group` or `ServiceAccount`.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "namespace": {
+            "description": "The service account's namespace. Only for `ServiceAccount`; in a RoleBinding it\ndefaults to the binding's namespace.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "name"
         ],
         "type": "object"
       },

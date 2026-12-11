@@ -26,7 +26,8 @@ fn stamp(paths: &[PathBuf]) -> Stamp {
 pub(crate) struct Reloading<T> {
     paths: Vec<PathBuf>,
     load: fn(&[PathBuf]) -> Result<T, String>,
-    state: Mutex<(Stamp, Arc<T>)>,
+    /// The files' stamp, the value, and how many times it was reloaded.
+    state: Mutex<(Stamp, Arc<T>, u64)>,
 }
 
 impl<T> Reloading<T> {
@@ -37,11 +38,20 @@ impl<T> Reloading<T> {
         Ok(Self {
             paths,
             load,
-            state: Mutex::new((st, Arc::new(value))),
+            state: Mutex::new((st, Arc::new(value), 0)),
         })
     }
 
     pub fn get(&self) -> Arc<T> {
+        self.current().1
+    }
+
+    /// Grows by one with every reload; checks the files first, like [`Reloading::get`].
+    pub fn version(&self) -> u64 {
+        self.current().0
+    }
+
+    fn current(&self) -> (u64, Arc<T>) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let now = stamp(&self.paths);
         if now != state.0 {
@@ -49,6 +59,7 @@ impl<T> Reloading<T> {
                 Ok(value) => {
                     tracing::info!(files = ?self.paths, "reloaded");
                     state.1 = Arc::new(value);
+                    state.2 += 1;
                 }
                 Err(e) => {
                     tracing::warn!(files = ?self.paths, error = %e, "cannot reload; keeping the last good files")
@@ -56,7 +67,7 @@ impl<T> Reloading<T> {
             }
             state.0 = now;
         }
-        state.1.clone()
+        (state.2, state.1.clone())
     }
 }
 
@@ -106,6 +117,7 @@ mod tests {
 
         let r = Reloading::new(vec![file.clone()], count_loads).unwrap();
         assert_eq!(loaded(), 1);
+        assert_eq!(r.version(), 0);
         // Unchanged files are not read again.
         for _ in 0..3 {
             assert_eq!(*r.get(), 1);
@@ -116,6 +128,7 @@ mod tests {
         assert_eq!(*r.get(), 22);
         assert_eq!(*r.get(), 22);
         assert_eq!(loaded(), 2);
+        assert_eq!(r.version(), 1);
 
         // A broken file is tried once; the last good value stays until the file changes.
         rewrite(&file, "not a number\n");
@@ -129,9 +142,11 @@ mod tests {
             assert_eq!(*r.get(), 22);
         }
         assert_eq!(loaded(), 4, "a missing file was read more than once");
+        assert_eq!(r.version(), 1, "failed reloads do not count");
 
-        // Fixed files are read again.
+        // Fixed files are read again; `version` notices on its own.
         rewrite(&file, "333\n");
+        assert_eq!(r.version(), 2);
         assert_eq!(*r.get(), 333);
         assert_eq!(loaded(), 5);
         let _ = std::fs::remove_dir_all(dir);

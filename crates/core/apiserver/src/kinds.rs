@@ -1,6 +1,9 @@
 //! The resource kinds the API serves, and their checks.
 
-use mola_types::{ApiKey, FieldError, Model, Namespace, Provider, Resource, Scope, ValidationError};
+use mola_types::{
+    ApiKey, ClusterRole, ClusterRoleBinding, FieldError, Model, Namespace, Provider, Resource, Role,
+    RoleBinding, Scope, ServiceAccount, ValidationError,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -10,6 +13,8 @@ pub(crate) struct Kind {
     /// Lowercase plural used in paths, such as `models`.
     pub plural: &'static str,
     pub scope: Scope,
+    /// Has a `status` part, served at `{resource}/status`.
+    pub status: bool,
     /// Reads the object as this kind, checks it, and returns it in normal form: unknown
     /// fields dropped and defaults filled in.
     pub check: fn(Value) -> Result<Value, ValidationError>,
@@ -31,25 +36,64 @@ pub(crate) const KINDS: &[Kind] = &[
         kind: Namespace::KIND,
         plural: "namespaces",
         scope: Namespace::SCOPE,
+        status: true,
         check: check::<Namespace>,
     },
     Kind {
         kind: Provider::KIND,
         plural: "providers",
         scope: Provider::SCOPE,
+        status: true,
         check: check::<Provider>,
     },
     Kind {
         kind: Model::KIND,
         plural: "models",
         scope: Model::SCOPE,
+        status: true,
         check: check::<Model>,
     },
     Kind {
         kind: ApiKey::KIND,
         plural: "apikeys",
         scope: ApiKey::SCOPE,
+        status: true,
         check: check::<ApiKey>,
+    },
+    Kind {
+        kind: Role::KIND,
+        plural: "roles",
+        scope: Role::SCOPE,
+        status: false,
+        check: check::<Role>,
+    },
+    Kind {
+        kind: ClusterRole::KIND,
+        plural: "clusterroles",
+        scope: ClusterRole::SCOPE,
+        status: false,
+        check: check::<ClusterRole>,
+    },
+    Kind {
+        kind: RoleBinding::KIND,
+        plural: "rolebindings",
+        scope: RoleBinding::SCOPE,
+        status: false,
+        check: check::<RoleBinding>,
+    },
+    Kind {
+        kind: ClusterRoleBinding::KIND,
+        plural: "clusterrolebindings",
+        scope: ClusterRoleBinding::SCOPE,
+        status: false,
+        check: check::<ClusterRoleBinding>,
+    },
+    Kind {
+        kind: ServiceAccount::KIND,
+        plural: "serviceaccounts",
+        scope: ServiceAccount::SCOPE,
+        status: false,
+        check: check::<ServiceAccount>,
     },
 ];
 
@@ -60,4 +104,31 @@ pub(crate) fn by_plural(plural: &str) -> Option<&'static Kind> {
 /// Kinds that can live inside a namespace.
 pub(crate) fn in_namespaces() -> impl Iterator<Item = &'static Kind> {
     KINDS.iter().filter(|k| k.scope != Scope::Cluster)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// RBAC rules name the kinds by plural; every one must be nameable, and nothing else.
+    #[test]
+    fn rbac_knows_every_kind() {
+        let mut named: Vec<&str> = mola_types::RESOURCES
+            .iter()
+            .copied()
+            .filter(|r| !r.contains('/') && *r != "accessreviews")
+            .collect();
+        named.sort_unstable();
+        let mut plurals: Vec<&str> = KINDS.iter().map(|k| k.plural).collect();
+        plurals.sort_unstable();
+        assert_eq!(named, plurals);
+        for k in KINDS {
+            let status = format!("{}/status", k.plural);
+            assert_eq!(
+                mola_types::RESOURCES.contains(&status.as_str()),
+                k.status,
+                "{status}"
+            );
+        }
+    }
 }
