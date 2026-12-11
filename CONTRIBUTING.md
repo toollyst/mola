@@ -23,7 +23,17 @@ CI blocks pull requests with commits that lack a `Signed-off-by: Name <email>` l
 
 ## Tests that need Postgres
 
-`mola-store-postgres` runs the contract suites against a real database when `MOLA_TEST_POSTGRES_URL` is set, such as `postgres://postgres:pass@localhost:5432/postgres`. Each test creates its own schema. Without the variable these tests are skipped locally; CI always runs them.
+`mola-store-postgres` runs the contract suites against a real database when `MOLA_TEST_POSTGRES_URL` is set. Without it these tests are skipped locally; CI always runs them.
+
+With Docker, `dev/test-postgres.sh` starts a throwaway Postgres on port 35432 that keeps its data in memory:
+
+```sh
+export MOLA_TEST_POSTGRES_URL=$(dev/test-postgres.sh up)
+cargo nextest run --workspace
+dev/test-postgres.sh down
+```
+
+Each test creates a schema of its own and drops it when it ends, also when it fails. Schemas left by a killed run are dropped by a later run once they are an hour old.
 
 ## Dependencies
 

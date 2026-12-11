@@ -93,7 +93,9 @@ impl PgStore {
         Ok(())
     }
 
-    /// The current row for `key`, locked for this transaction.
+    /// The current row for `key`, locked for this transaction. Writes already queue on the
+    /// counter row in [`Self::next_revision`]; this lock keeps the row safe even if that order
+    /// changes.
     async fn current(&self, tx: &Transaction<'_>, key: &ResKey) -> Result<(i64, Value), StoreError> {
         let row = tx
             .query_opt(
@@ -342,36 +344,13 @@ impl Watcher {
             )
             .await
             .map_err(db)?;
-        let expired = || StoreError::Expired {
-            requested: rev_u(self.last),
-        };
-        if let Some(first) = rows.first() {
-            // Revisions have no gaps, so a jump means the rows in between were trimmed.
-            if first.get::<_, i64>(0) != self.last + 1 {
-                return Err(expired());
-            }
-        } else {
-            // Nothing newer in history. Expired only if the store moved past `last` and the
-            // changes after it were trimmed away.
-            let current: i64 = client
-                .query_one(&format!("SELECT value FROM {}", self.store.t("revision")), &[])
-                .await
-                .map_err(db)?
-                .get(0);
-            if current > self.last {
-                // A write committed between the two reads; catch it on the next fill.
-                let kept: Option<i64> = client
-                    .query_one(
-                        &format!("SELECT min(revision) FROM {}", self.store.t("changes")),
-                        &[],
-                    )
-                    .await
-                    .map_err(db)?
-                    .get(0);
-                if kept.is_none_or(|k| k > self.last + 1) {
-                    return Err(expired());
-                }
-            }
+        // Revisions have no gaps, so a jump means the rows in between were trimmed. With no
+        // rows there is nothing to check yet: the newest change is always kept, so a change
+        // after `last` shows up in a later read, and a trimmed gap with it.
+        if rows.first().is_some_and(|r| r.get::<_, i64>(0) != self.last + 1) {
+            return Err(StoreError::Expired {
+                requested: rev_u(self.last),
+            });
         }
         for row in rows {
             let rev: i64 = row.get(0);

@@ -103,3 +103,30 @@ pub async fn release_frees_at_once(l: Leases) {
     l.release(&a).await.unwrap();
     assert_eq!(l.acquire(&n, "c", LONG).await.unwrap(), None);
 }
+
+pub async fn stale_token_is_lost(l: Leases) {
+    let n = lease_name("stale");
+    let old = l.acquire(&n, "a", TTL).await.unwrap().unwrap();
+    tokio::time::sleep(PAST_TTL).await;
+    let new = l
+        .acquire(&n, "a", LONG)
+        .await
+        .unwrap()
+        .expect("holder takes its expired lease again");
+    assert!(
+        new.token > old.token,
+        "taking it again after expiry is a new term"
+    );
+    assert_eq!(
+        l.renew(&old, LONG).await,
+        Err(LeaseError::Lost),
+        "the old term cannot be renewed"
+    );
+    l.release(&old).await.unwrap();
+    assert_eq!(
+        l.acquire(&n, "b", LONG).await.unwrap(),
+        None,
+        "releasing the old term does not free the new one"
+    );
+    l.renew(&new, LONG).await.expect("the new term is held");
+}

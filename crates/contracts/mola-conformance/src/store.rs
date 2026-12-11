@@ -343,14 +343,25 @@ pub async fn watch_replays_history(s: Store) {
     assert_eq!(next(&mut w).await.kind, ChangeKind::Modified);
 }
 
-/// For stores that keep at most `history` changes: after more writes than that, watching
-/// from the start is `Expired`.
+/// For stores that keep the last `history` changes: watching from just before the oldest kept
+/// change works, one revision earlier is `Expired`.
 pub async fn watch_from_compacted_revision_is_expired(s: Store, history: usize) {
     let c = Case::new("expired");
     let first = s.create(c.obj("a", json!({ "n": 0 }))).await.unwrap();
-    for n in 1..=history + 1 {
+    for n in 1..=history {
         s.update(c.obj("a", json!({ "n": n })), None).await.unwrap();
     }
+    // history + 1 changes so far: `first` is gone, the `history` after it are kept.
     let err = s.watch(&c.query(), Revision(rev(&first).0 - 1)).await.err();
     assert!(matches!(err, Some(StoreError::Expired { .. })), "got {err:?}");
+
+    let mut w = s.watch(&c.query(), rev(&first)).await.unwrap();
+    for n in 1..=history {
+        let ch = next(&mut w).await;
+        assert_eq!(
+            ch.object["spec"]["n"], n,
+            "change {n} of the last {history} is kept"
+        );
+    }
+    nothing_more(&mut w).await;
 }

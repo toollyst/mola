@@ -139,6 +139,11 @@ impl Postgres {
     pub fn lease(&self) -> PgLease {
         PgLease::new(self.inner.clone())
     }
+
+    /// The schema holding the tables.
+    pub fn schema(&self) -> &str {
+        &self.inner.schema
+    }
 }
 
 /// `NOTIFY` channel for one schema's changes.
