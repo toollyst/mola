@@ -28,6 +28,7 @@ members = [
     "bins/dispatcher",
     "bins/trace-collector",
     "bins/serving",
+    "workspace-hack",
     "xtask",
 ]
 
@@ -59,6 +60,13 @@ mola-engine-vllm = { path = "crates/parts/mola-engine-vllm", version = "0.1.0" }
 mola-provider-openai = { path = "crates/parts/mola-provider-openai", version = "0.1.0" }
 mola-sched-gpu-fit = { path = "crates/parts/mola-sched-gpu-fit", version = "0.1.0" }
 mola-ctl-serving = { path = "crates/parts/mola-ctl-serving", version = "0.1.0" }
+
+# Third-party crates. Pin here; members use `x.workspace = true`.
+jiff = { version = "1.1", features = ["serde"] }
+schemars = { version = "1.2", default-features = false, features = ["derive", "std", "uuid1"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+uuid = { version = "1", features = ["serde"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

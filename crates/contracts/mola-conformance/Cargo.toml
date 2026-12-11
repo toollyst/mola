@@ -10,6 +10,7 @@ rust-version.workspace = true
 [dependencies]
 mola-parts = { workspace = true }
 mola-types = { workspace = true }
+mola-workspace-hack = { version = "0.1", path = "../../../workspace-hack" }
 
 [lints]
 workspace = true

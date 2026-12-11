@@ -14,6 +14,7 @@ path = "src/main.rs"
 mola-runtime = { workspace = true }
 mola-apiserver = { workspace = true }
 mola-store-postgres = { workspace = true }
+mola-workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [lints]
 workspace = true

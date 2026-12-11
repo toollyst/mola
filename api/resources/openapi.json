@@ -1,0 +1,533 @@
+{
+  "components": {
+    "schemas": {
+      "ApiFormat": {
+        "oneOf": [
+          {
+            "const": "openai",
+            "description": "OpenAI-compatible HTTP API.",
+            "type": "string"
+          }
+        ]
+      },
+      "ApiKey": {
+        "description": "A key clients send to the dispatcher. The key itself and its hash are not part of the\nresource: the API server returns the key once on create and keeps only the hash.",
+        "properties": {
+          "apiVersion": {
+            "const": "core/v1",
+            "type": "string"
+          },
+          "kind": {
+            "const": "ApiKey",
+            "type": "string"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/ObjectMeta"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/ApiKeySpec"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApiKeyStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "apiVersion",
+          "kind",
+          "metadata",
+          "spec"
+        ],
+        "type": "object",
+        "x-mola-kind": "ApiKey",
+        "x-mola-scope": "Namespaced"
+      },
+      "ApiKeySpec": {
+        "properties": {
+          "expiresAt": {
+            "description": "After this time the key is rejected. Unset means it does not expire.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "models": {
+            "description": "Model names this key may call, in the key's namespace. `*` allows all of them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rpm": {
+            "description": "Requests per minute. Unset means no limit.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tpm": {
+            "description": "Tokens per minute, input and output together. Unset means no limit.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "models"
+        ],
+        "type": "object"
+      },
+      "ApiKeyStatus": {
+        "properties": {
+          "lastUsedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "Condition": {
+        "description": "A status condition, as in Kubernetes: one observed fact with when it last changed.",
+        "properties": {
+          "lastTransitionAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "description": "Short CamelCase cause.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/ConditionStatus"
+          },
+          "type": {
+            "description": "What the condition is about, such as `Ready`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "status",
+          "lastTransitionAt"
+        ],
+        "type": "object"
+      },
+      "ConditionStatus": {
+        "enum": [
+          "True",
+          "False",
+          "Unknown"
+        ],
+        "type": "string"
+      },
+      "Model": {
+        "description": "A model name that clients call, and where requests for it go.",
+        "properties": {
+          "apiVersion": {
+            "const": "core/v1",
+            "type": "string"
+          },
+          "kind": {
+            "const": "Model",
+            "type": "string"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/ObjectMeta"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/ModelSpec"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "apiVersion",
+          "kind",
+          "metadata",
+          "spec"
+        ],
+        "type": "object",
+        "x-mola-kind": "Model",
+        "x-mola-scope": "Namespaced"
+      },
+      "ModelSpec": {
+        "properties": {
+          "targets": {
+            "description": "Tried in order: the first is used, the next on failure.",
+            "items": {
+              "$ref": "#/components/schemas/Target"
+            },
+            "type": "array"
+          },
+          "task": {
+            "$ref": "#/components/schemas/ModelTask"
+          },
+          "timeouts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timeouts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "task",
+          "targets"
+        ],
+        "type": "object"
+      },
+      "ModelStatus": {
+        "properties": {
+          "conditions": {
+            "items": {
+              "$ref": "#/components/schemas/Condition"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "ModelTask": {
+        "enum": [
+          "chat",
+          "embedding"
+        ],
+        "type": "string"
+      },
+      "Namespace": {
+        "description": "A tenant boundary, usually one organization. Namespaced resources live inside one.",
+        "properties": {
+          "apiVersion": {
+            "const": "core/v1",
+            "type": "string"
+          },
+          "kind": {
+            "const": "Namespace",
+            "type": "string"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/ObjectMeta"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/NamespaceSpec"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NamespaceStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "apiVersion",
+          "kind",
+          "metadata",
+          "spec"
+        ],
+        "type": "object",
+        "x-mola-kind": "Namespace",
+        "x-mola-scope": "Cluster"
+      },
+      "NamespacePhase": {
+        "oneOf": [
+          {
+            "enum": [
+              "Active"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "Terminating",
+            "description": "Being deleted together with everything inside it.",
+            "type": "string"
+          }
+        ]
+      },
+      "NamespaceSpec": {
+        "description": "Nothing to set yet; a Namespace is its name and labels.",
+        "type": "object"
+      },
+      "NamespaceStatus": {
+        "properties": {
+          "phase": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NamespacePhase"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "ObjectMeta": {
+        "description": "Metadata of a resource. Users set `name`, `namespace` and `labels`; the store sets the rest.",
+        "properties": {
+          "createdAt": {
+            "description": "Set by the store on create.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "generation": {
+            "description": "Bumped by the store when `spec` changes. Status writes leave it alone.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "name": {
+            "description": "Unique per kind within its namespace (or the cluster).",
+            "type": "string"
+          },
+          "namespace": {
+            "description": "Empty for cluster-wide resources.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Revision"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set by the store on every write. Updates must carry the revision they read."
+          },
+          "uid": {
+            "description": "Set by the store on create. Never reused.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "Provider": {
+        "description": "An upstream LLM API that Models route to. Without a namespace it is shared by all\nnamespaces; with one, only that namespace can use it.",
+        "properties": {
+          "apiVersion": {
+            "const": "core/v1",
+            "type": "string"
+          },
+          "kind": {
+            "const": "Provider",
+            "type": "string"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/ObjectMeta"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/ProviderSpec"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProviderStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "apiVersion",
+          "kind",
+          "metadata",
+          "spec"
+        ],
+        "type": "object",
+        "x-mola-kind": "Provider",
+        "x-mola-scope": "Any"
+      },
+      "ProviderSpec": {
+        "properties": {
+          "apiKey": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecretKeyRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Credential sent upstream. The value lives in Secrets; only its name is stored here."
+          },
+          "baseUrl": {
+            "description": "Base URL, such as `https://api.openai.com/v1`.",
+            "type": "string"
+          },
+          "format": {
+            "$ref": "#/components/schemas/ApiFormat",
+            "description": "Wire format the upstream speaks."
+          }
+        },
+        "required": [
+          "format",
+          "baseUrl"
+        ],
+        "type": "object"
+      },
+      "ProviderStatus": {
+        "properties": {
+          "conditions": {
+            "items": {
+              "$ref": "#/components/schemas/Condition"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "ProviderTarget": {
+        "description": "A model on a Provider.",
+        "properties": {
+          "model": {
+            "description": "Model name the upstream expects, such as `gpt-4.1-mini`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Provider name. Looked up in the Model's namespace first, then among shared Providers.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "model"
+        ],
+        "type": "object"
+      },
+      "Revision": {
+        "description": "Store-wide write counter, as a decimal string.",
+        "pattern": "^[0-9]+$",
+        "type": "string"
+      },
+      "SecretKeyRef": {
+        "description": "One key of one secret, read from the Secrets part at use time.",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "description": "Secret name, in the same namespace as the referring resource (or cluster-wide).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "key"
+        ],
+        "type": "object"
+      },
+      "Target": {
+        "description": "Where a request can go. Exactly one key is set.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "provider": {
+                "$ref": "#/components/schemas/ProviderTarget"
+              }
+            },
+            "required": [
+              "provider"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "Timeouts": {
+        "description": "Request time limits. Unset means the dispatcher default.",
+        "properties": {
+          "firstTokenMs": {
+            "description": "Until the first token (or the full response, when not streaming).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "totalMs": {
+            "description": "Whole request, all retries included.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "license": {
+      "identifier": "Apache-2.0",
+      "name": "Apache-2.0"
+    },
+    "title": "mola resources",
+    "version": "core/v1"
+  },
+  "openapi": "3.1.0",
+  "paths": {}
+}

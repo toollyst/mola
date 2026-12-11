@@ -6,3 +6,4 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
+mola-workspace-hack = { version = "0.1", path = "../workspace-hack" }

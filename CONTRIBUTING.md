@@ -17,6 +17,15 @@ CI blocks pull requests with commits that lack a `Signed-off-by: Name <email>` l
 - A new part implementation must pass its contract's conformance tests (`mola-conformance`).
 - A pull request that changes a contract bumps the contract version, and the core keeps accepting the previous version.
 
+## Resource types
+
+- `mola-types` is the source of truth for resources. After changing it, run `cargo xtask openapi` and commit `api/resources/openapi.json`.
+
+## Dependencies
+
+- Add third-party crates to `[workspace.dependencies]` in the root `Cargo.toml`, then use `x.workspace = true` in the member.
+- After adding or changing dependencies, run `cargo hakari generate` and `cargo hakari manage-deps` ([cargo-hakari](https://docs.rs/cargo-hakari)). The `workspace-hack` crate keeps dependency features the same across crates, so building one crate does not rebuild shared dependencies with different features.
+
 ## Before opening a pull request
 
 ```sh
@@ -24,6 +33,8 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo nextest run --workspace
 cargo xtask deps
+cargo xtask openapi      # if mola-types changed
+cargo hakari generate    # if dependencies changed
 ```
 
 ## Fast local builds

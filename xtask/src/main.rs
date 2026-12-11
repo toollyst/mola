@@ -5,8 +5,14 @@
 //!   - core → contracts, core
 //!   - parts → contracts
 //!   - bins → anything
+//! - `openapi`: regenerates `api/resources/openapi.json` from the `mola-types` types
 
-use std::{collections::HashMap, fs, path::Path, process::ExitCode};
+use std::{
+    collections::HashMap,
+    fs,
+    path::Path,
+    process::{Command, ExitCode},
+};
 
 const GROUPS: [&str; 3] = ["contracts", "core", "parts"];
 
@@ -76,6 +82,27 @@ fn check_deps(root: &Path) -> Result<usize, Vec<String>> {
     }
 }
 
+/// The freshness test in `mola-types` writes the file when `MOLA_BLESS` is set, so the
+/// generator lives in one place and xtask stays free of dependencies.
+fn openapi(root: &Path) -> ExitCode {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let status = Command::new(cargo)
+        .current_dir(root)
+        .args(["test", "--quiet", "--package", "mola-types", "--test", "openapi"])
+        .env("MOLA_BLESS", "1")
+        .status();
+    match status {
+        Ok(s) if s.success() => {
+            println!("openapi: wrote api/resources/openapi.json");
+            ExitCode::SUCCESS
+        }
+        _ => {
+            eprintln!("openapi: generation failed");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -93,8 +120,9 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some("openapi") => openapi(root),
         _ => {
-            eprintln!("usage: cargo xtask deps");
+            eprintln!("usage: cargo xtask <deps|openapi>");
             ExitCode::FAILURE
         }
     }

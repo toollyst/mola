@@ -1,6 +1,6 @@
 [package]
 name = "mola-types"
-description = "Resource types, generated from the schemas in api/resources."
+description = "Resource types. The source of truth for api/resources/openapi.json."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,12 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+jiff.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+mola-workspace-hack = { version = "0.1", path = "../../../workspace-hack" }
 
 [lints]
 workspace = true

@@ -15,6 +15,7 @@ mola-runtime = { workspace = true }
 mola-dispatcher = { workspace = true }
 mola-source-http = { workspace = true }
 mola-provider-openai = { workspace = true }
+mola-workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [lints]
 workspace = true
