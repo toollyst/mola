@@ -1,0 +1,15 @@
+{
+  // rust-analyzer builds into its own directory, so it never blocks or invalidates `cargo` builds.
+  "rust-analyzer.cargo.targetDir": true,
+  "rust-analyzer.check.command": "check",
+  "rust-analyzer.check.allTargets": true,
+  "files.watcherExclude": {
+    "**/target/**": true,
+    "**/.bench/**": true
+  },
+  "search.exclude": {
+    "**/target": true,
+    "**/.bench": true,
+    "Cargo.lock": true
+  }
+}

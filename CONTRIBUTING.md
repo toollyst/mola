@@ -37,4 +37,4 @@ These per-machine settings help further:
 | `target/` keeps growing | `cargo install cargo-sweep`, then `cargo sweep --installed` (drops artifacts from old toolchains) or `cargo sweep --time 14` (drops artifacts unused for 14 days). |
 | macOS: build scripts and test binaries start slowly | Add your terminal and editor under System Settings → Privacy & Security → Developer Tools, so new binaries are not scanned on first run. |
 | macOS: Spotlight indexes `target/` | `touch target/.metadata_never_index` |
-| rust-analyzer and `cargo` block or rebuild each other | Set `"rust-analyzer.cargo.targetDir": true` so rust-analyzer uses its own directory. |
+| rust-analyzer and `cargo` block or rebuild each other | Already set in `.vscode/settings.json`: rust-analyzer uses its own target directory. |
