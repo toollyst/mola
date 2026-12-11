@@ -16,6 +16,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 
 use crate::{
+    cache::Caches,
     error::ApiError,
     kinds::{self, Kind},
     paths::{self, Target},
@@ -27,6 +28,7 @@ const UPDATE_RETRIES: usize = 5;
 
 pub(crate) struct Api {
     pub store: Arc<dyn ResourceStore>,
+    pub caches: Caches,
     /// Becomes `true` when the server shuts down; open watches end then.
     pub stop: watch::Receiver<bool>,
 }
@@ -296,7 +298,7 @@ async fn delete(
     Ok(Json(deleted).into_response())
 }
 
-fn event(kind: &str, object: Value) -> Bytes {
+pub(crate) fn event(kind: &str, object: Value) -> Bytes {
     let mut line = serde_json::to_vec(&json!({ "type": kind, "object": object })).expect("JSON");
     line.push(b'\n');
     Bytes::from(line)
@@ -305,53 +307,20 @@ fn event(kind: &str, object: Value) -> Bytes {
 /// Streams changes as JSON lines: `{"type": "ADDED"|"MODIFIED"|"DELETED", "object": {...}}`.
 /// Without `revision`, it first sends every current resource as `ADDED`. From a revision
 /// whose history is gone it answers 410; if that happens mid-stream, the last line is an
-/// `ERROR` event with the 410 body, and the client lists again.
+/// `ERROR` event with the 410 body, and the client lists again. The watch cache serves it
+/// when it can (see the `cache` module); otherwise it watches the store.
 async fn watch(
     api: &Api,
     kind: &Kind,
     namespace: Option<String>,
     from: Option<Revision>,
 ) -> Result<Response> {
-    let q = StoreQuery {
-        kind: kind.kind.into(),
-        namespace,
+    let lines = match api.caches.subscribe(kind.kind, namespace.clone(), from) {
+        Some(lines) => lines.boxed(),
+        None => watch_store(api, kind, namespace, from).await?,
     };
-    let (initial, from) = match from {
-        Some(rev) => (Vec::new(), rev),
-        None => {
-            let listed = api.store.list(&q).await?;
-            (listed.items, listed.revision)
-        }
-    };
-    let changes = api.store.watch(&q, from).await?;
-
-    let initial = stream::iter(initial.into_iter().map(|obj| event("ADDED", obj)));
-    // Ends right after an error, without waiting for the store's stream to end.
-    let changes = stream::unfold(Some(changes), |changes| async move {
-        let mut changes = changes?;
-        match changes.next().await? {
-            Ok(change) => {
-                let kind = match change.kind {
-                    ChangeKind::Added => "ADDED",
-                    ChangeKind::Modified => "MODIFIED",
-                    ChangeKind::Deleted => "DELETED",
-                };
-                Some((event(kind, change.object), Some(changes)))
-            }
-            Err(e) => Some((event("ERROR", ApiError::from(e).body()), None)),
-        }
-    });
-    let mut stop = api.stop.clone();
-    let stopped = async move {
-        // An error means the App is gone without shutting down (routers used on their own);
-        // then nothing will ever stop the watch.
-        if stop.wait_for(|s| *s).await.is_err() {
-            std::future::pending::<()>().await;
-        }
-    };
-    let body = initial
-        .chain(changes)
-        .take_until(Box::pin(stopped))
+    let body = lines
+        .take_until(Box::pin(crate::stopping(api.stop.clone())))
         .map(Ok::<_, Infallible>);
     Ok((
         [(header::CONTENT_TYPE, "application/x-ndjson")],
@@ -376,4 +345,42 @@ pub(crate) async fn ready(State(api): State<Arc<Api>>) -> Response {
         Ok(_) => (StatusCode::OK, "ok\n").into_response(),
         Err(e) => (StatusCode::SERVICE_UNAVAILABLE, format!("{e}\n")).into_response(),
     }
+}
+
+/// A watch on the store itself, for when the cache cannot serve it.
+async fn watch_store(
+    api: &Api,
+    kind: &Kind,
+    namespace: Option<String>,
+    from: Option<Revision>,
+) -> Result<futures::stream::BoxStream<'static, Bytes>> {
+    let q = StoreQuery {
+        kind: kind.kind.into(),
+        namespace,
+    };
+    let (initial, from) = match from {
+        Some(rev) => (Vec::new(), rev),
+        None => {
+            let listed = api.store.list(&q).await?;
+            (listed.items, listed.revision)
+        }
+    };
+    let changes = api.store.watch(&q, from).await?;
+    let initial = stream::iter(initial.into_iter().map(|obj| event("ADDED", obj)));
+    // Ends right after an error, without waiting for the store's stream to end.
+    let changes = stream::unfold(Some(changes), |changes| async move {
+        let mut changes = changes?;
+        match changes.next().await? {
+            Ok(change) => {
+                let kind = match change.kind {
+                    ChangeKind::Added => "ADDED",
+                    ChangeKind::Modified => "MODIFIED",
+                    ChangeKind::Deleted => "DELETED",
+                };
+                Some((event(kind, change.object), Some(changes)))
+            }
+            Err(e) => Some((event("ERROR", ApiError::from(e).body()), None)),
+        }
+    });
+    Ok(initial.chain(changes).boxed())
 }

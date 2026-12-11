@@ -185,6 +185,15 @@ fn serves_postgres_and_stops_on_sigterm() {
     let listening = server.log("listening", Duration::from_secs(30));
     let addr: SocketAddr = listening["addr"].as_str().unwrap().parse().unwrap();
     assert_eq!(listening["tls"], false);
+    // Watches below are served by the cache, which follows Postgres with one watch per kind.
+    let mut kinds: Vec<String> = (0..4)
+        .map(|_| {
+            let ready = server.log("watch cache ready", Duration::from_secs(30));
+            ready["kind"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    kinds.sort();
+    assert_eq!(kinds, ["ApiKey", "Model", "Namespace", "Provider"]);
 
     assert_eq!(http(addr, "GET", "/readyz", None, None).0, 200);
     assert_eq!(http(addr, "GET", "/apis/core/v1/namespaces", None, None).0, 401);
@@ -440,6 +449,42 @@ fn waits_for_postgres_that_starts_later() {
     let (status, body) = http(addr, "GET", "/apis/core/v1/namespaces/default", Some(TOKEN), None);
     assert_eq!(status, 200, "{body}");
 
+    drop(server);
+    drop_schema(&url, &schema);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn watch_cache_can_be_turned_off() {
+    let Some(url) = test_url() else { return };
+    let dir = scratch("no-cache");
+    let schema = schema_name() + "n";
+    let config = write_config(&dir, &url, &schema);
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, format!("{text}[watch_cache]\nenabled = false\n")).unwrap();
+    let mut server = Server::start(&config);
+    let listening = server.log("listening", Duration::from_secs(30));
+    let addr: SocketAddr = listening["addr"].as_str().unwrap().parse().unwrap();
+
+    // Watches still work, straight from Postgres.
+    let mut watch = TcpStream::connect(addr).unwrap();
+    watch.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    watch
+        .write_all(request("GET", "/apis/core/v1/namespaces?watch=true", Some(TOKEN), None).as_bytes())
+        .unwrap();
+    let mut seen = String::new();
+    read_until(&mut watch, &mut seen, "\"default\"");
+
+    sigterm(&server);
+    let status = server.wait(Duration::from_secs(15));
+    assert!(status.success(), "exit status {status}");
+    // The output ends with the process.
+    let lines: Vec<Value> = server.logs.iter().collect();
+    assert!(lines.iter().any(|l| l["message"] == "stopped"), "{lines:?}");
+    assert!(
+        !lines.iter().any(|l| l["message"] == "watch cache ready"),
+        "{lines:?}"
+    );
     drop(server);
     drop_schema(&url, &schema);
     let _ = std::fs::remove_dir_all(dir);

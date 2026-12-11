@@ -21,6 +21,10 @@
 //! cert_file = "/etc/mola/db/client.crt"  # optional, with key_file
 //! key_file = "/etc/mola/db/client.key"
 //!
+//! [watch_cache]                    # optional
+//! enabled = true                   # off: every watch opens a store watch of its own
+//! history = 1000                   # changes kept per kind; how far a watch may fall behind
+//!
 //! [log]
 //! level = "info"                   # or per target: "info,mola_apiserver=debug"
 //! format = "text"                  # or "json"
@@ -44,7 +48,36 @@ pub struct Config {
     pub auth: Auth,
     pub store: Store,
     #[serde(default)]
+    pub watch_cache: WatchCache,
+    #[serde(default)]
     pub log: Log,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WatchCache {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_history")]
+    pub history: usize,
+}
+
+impl Default for WatchCache {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            history: default_history(),
+        }
+    }
+}
+
+impl From<&WatchCache> for mola_apiserver::WatchCache {
+    fn from(c: &WatchCache) -> Self {
+        Self {
+            enabled: c.enabled,
+            history: c.history,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -108,6 +141,14 @@ fn default_listen() -> SocketAddr {
     SocketAddr::from(([127, 0, 0, 1], 6443))
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_history() -> usize {
+    mola_apiserver::WatchCache::default().history
+}
+
 fn default_level() -> String {
     "info".into()
 }
@@ -142,6 +183,9 @@ impl Config {
         check_level(&config.log.level).map_err(|e| format!("log.level {:?}: {e}", config.log.level))?;
         if config.store.op_timeout_ms == Some(0) {
             return Err("store.op_timeout_ms must be greater than 0".into());
+        }
+        if config.watch_cache.history == 0 {
+            return Err("watch_cache.history must be greater than 0".into());
         }
         Ok(config)
     }
@@ -188,6 +232,11 @@ mod tests {
         assert_eq!(c.log.level, "info");
         assert_eq!(c.log.format, LogFormat::Text);
         assert_eq!(c.store.schema, None);
+        assert!(c.watch_cache.enabled);
+        assert_eq!(
+            mola_apiserver::WatchCache::from(&c.watch_cache),
+            mola_apiserver::WatchCache::default()
+        );
     }
 
     #[test]
@@ -207,6 +256,9 @@ mod tests {
             op_timeout_ms = 2500
             [store.tls]
             ca_file = "db/ca.crt"
+            [watch_cache]
+            enabled = false
+            history = 50
             [log]
             level = "warn,mola_apiserver=debug"
             format = "json"
@@ -218,6 +270,17 @@ mod tests {
         assert_eq!(c.store.max_connections, Some(4));
         assert_eq!(c.store.op_timeout_ms, Some(2500));
         assert_eq!(c.log.format, LogFormat::Json);
+        assert_eq!(
+            mola_apiserver::WatchCache::from(&c.watch_cache),
+            mola_apiserver::WatchCache {
+                enabled: false,
+                history: 50
+            }
+        );
+        // One key alone keeps the other's default.
+        let only = Config::parse(&format!("{MINIMAL}\n[watch_cache]\nhistory = 7")).unwrap();
+        assert!(only.watch_cache.enabled);
+        assert_eq!(only.watch_cache.history, 7);
 
         let mut c = c;
         c.resolve(Path::new("/etc/mola"));
@@ -254,6 +317,14 @@ mod tests {
         }
         let no_time = MINIMAL.replace("[store]", "[store]\nop_timeout_ms = 0");
         assert!(Config::parse(&no_time).unwrap_err().contains("op_timeout_ms"));
+        let no_history = format!("{MINIMAL}\n[watch_cache]\nhistory = 0");
+        assert!(
+            Config::parse(&no_history)
+                .unwrap_err()
+                .contains("watch_cache.history")
+        );
+        let typo = format!("{MINIMAL}\n[watch_cache]\nenable = false");
+        assert!(Config::parse(&typo).unwrap_err().contains("enable"));
         let half_tls = format!("[tls]\ncert_file = \"a\"\n{MINIMAL}");
         assert!(Config::parse(&half_tls).unwrap_err().contains("key_file"));
     }

@@ -158,6 +158,41 @@ async fn shutdown_ends_watches_and_finishes_requests_in_flight() {
 }
 
 #[tokio::test]
+async fn shutdown_ends_cached_watches_and_stops_the_cache() {
+    let store = Arc::new(Flaky::default());
+    let app = App::new(store.clone(), Tokens::fixed([(TOKEN, "alice")]));
+    // Routes kept past shutdown keep the cache's state, not its feeders.
+    let routes = Api { router: app.router() };
+    wait_for_cache(&routes, &store).await;
+    let server = start(app, None).await;
+
+    let watches = store.watch_calls();
+    let res = plain(server.addr)
+        .await
+        .send_request(get(&format!("{PREFIX}/namespaces?watch=true")))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(store.watch_calls(), watches, "not served by the cache");
+    let mut watch = res.into_body();
+    let mut buf = Vec::new();
+    routes.create("/namespaces", namespace("team")).await;
+    assert!(line(&mut watch, &mut buf).await.unwrap().contains("\"ADDED\""));
+
+    server.stop.send(()).unwrap();
+    assert_eq!(line(&mut watch, &mut buf).await, None);
+    assert_eq!(server.done.await.unwrap(), Ok(()));
+    // The feeders are gone: only the test and the kept routes hold the store.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while Arc::strong_count(&store) > 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the cache still runs after shutdown");
+}
+
+#[tokio::test]
 async fn plain_http_serves_the_api() {
     let app = App::new(Arc::new(Flaky::default()), Tokens::fixed([(TOKEN, "alice")]));
     let server = start(app, None).await;

@@ -9,7 +9,7 @@ use axum::{
     http::{Method, Request, StatusCode, header},
 };
 use http_body_util::BodyExt;
-use mola_apiserver::{App, Tokens};
+use mola_apiserver::{App, Tokens, WatchCache};
 use mola_fakes::MemStore;
 use mola_parts::resource_store::{ChangeStream, Listed, Query, ResKey, ResourceStore, StoreError};
 use mola_types::Revision;
@@ -25,8 +25,44 @@ pub fn app() -> Api {
 }
 
 pub fn app_with(store: Arc<dyn ResourceStore>) -> Api {
-    let app = App::new(store, Tokens::fixed([(TOKEN, "alice")]));
+    app_with_cache(store, &WatchCache::default())
+}
+
+pub fn app_with_cache(store: Arc<dyn ResourceStore>, cache: &WatchCache) -> Api {
+    let app = App::with_watch_cache(store, Tokens::fixed([(TOKEN, "alice")]), cache);
     Api { router: app.router() }
+}
+
+/// An app whose watches go straight to the store.
+pub fn app_without_cache(store: Arc<dyn ResourceStore>) -> Api {
+    app_with_cache(
+        store,
+        &WatchCache {
+            enabled: false,
+            ..WatchCache::default()
+        },
+    )
+}
+
+/// The collection of every kind, across namespaces.
+pub const COLLECTIONS: [&str; 4] = ["/namespaces", "/providers", "/models", "/apikeys"];
+
+/// Waits until the watch cache serves every kind: a watch then opens no store watch.
+pub async fn wait_for_cache(api: &Api, store: &Flaky) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        for path in COLLECTIONS {
+            loop {
+                let before = store.watch_calls();
+                drop(api.watch(&format!("{path}?watch=true")).await);
+                if store.watch_calls() == before {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+    })
+    .await
+    .expect("the watch cache was not ready within 10s");
 }
 
 /// Sends requests to a router without a socket.
@@ -219,9 +255,20 @@ pub struct Flaky {
     pub down: std::sync::atomic::AtomicBool,
     /// Watch streams end with this error after the store's own changes.
     pub watch_error: std::sync::Mutex<Option<StoreError>>,
+    /// Calls of `watch` and `list`, failed ones included.
+    pub watches: std::sync::atomic::AtomicUsize,
+    pub lists: std::sync::atomic::AtomicUsize,
 }
 
 impl Flaky {
+    pub fn watch_calls(&self) -> usize {
+        self.watches.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub fn list_calls(&self) -> usize {
+        self.lists.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     fn check(&self) -> Result<(), StoreError> {
         if self.down.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(StoreError::Unavailable("connection refused".into()));
@@ -256,6 +303,7 @@ impl ResourceStore for Flaky {
     }
 
     async fn list(&self, q: &Query) -> Result<Listed, StoreError> {
+        self.lists.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.check()?;
         self.inner.list(q).await
     }
@@ -272,6 +320,7 @@ impl ResourceStore for Flaky {
 
     async fn watch(&self, q: &Query, from: Revision) -> Result<ChangeStream, StoreError> {
         use futures::StreamExt;
+        self.watches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.check()?;
         let changes = self.inner.watch(q, from).await?;
         match self.watch_error.lock().unwrap().clone() {

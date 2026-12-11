@@ -126,7 +126,7 @@ async fn run(config: Config) -> Result<(), String> {
         .map_err(|e| format!("cannot listen on {}: {e}", config.listen))?;
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
     tracing::info!(%addr, tls = tls.is_some(), version = env!("CARGO_PKG_VERSION"), "listening");
-    App::new(store, tokens)
+    App::with_watch_cache(store, tokens, &(&config.watch_cache).into())
         .serve(listener, tls.as_ref(), signal)
         .await
 }

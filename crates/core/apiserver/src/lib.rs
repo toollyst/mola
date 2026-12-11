@@ -13,11 +13,13 @@
 //! | `PUT {resource}/status` | replace only `status` |
 //! | `DELETE {resource}[?revision=N]` | delete; returns the last state |
 //!
-//! Paths are listed in the `paths` module. Invalid objects get 422 with the rejected fields.
+//! Watches are served from a cache that follows the store with one watch per kind (see
+//! [`WatchCache`]). Paths are listed in the `paths` module. Invalid objects get 422 with the rejected fields.
 //! Every request under `/apis/` needs a bearer token (see [`Tokens`]); `/healthz` and
 //! `/readyz` do not.
 
 mod auth;
+mod cache;
 mod error;
 mod files;
 mod handlers;
@@ -44,6 +46,7 @@ use serde_json::json;
 use tokio::{net::TcpListener, sync::watch};
 
 pub use auth::{Tokens, User};
+pub use cache::WatchCache;
 pub use tls::ServerTls;
 
 /// Limit for a TLS handshake.
@@ -60,9 +63,19 @@ pub struct App {
 }
 
 impl App {
+    /// With the default [`WatchCache`]. Needs a Tokio runtime: the cache starts here.
     pub fn new(store: Arc<dyn ResourceStore>, tokens: Tokens) -> Self {
+        Self::with_watch_cache(store, tokens, &WatchCache::default())
+    }
+
+    pub fn with_watch_cache(store: Arc<dyn ResourceStore>, tokens: Tokens, cache: &WatchCache) -> Self {
         let (stop, stop_rx) = watch::channel(false);
-        let api = Arc::new(handlers::Api { store, stop: stop_rx });
+        let caches = cache::Caches::start(store.clone(), cache, stop_rx.clone());
+        let api = Arc::new(handlers::Api {
+            store,
+            caches,
+            stop: stop_rx,
+        });
         let resources = Router::new()
             .route("/apis/core/v1/{*rest}", any(handlers::resources))
             .with_state(api.clone())
@@ -152,6 +165,14 @@ impl App {
             tracing::warn!("requests still running after {SHUTDOWN_GRACE:?}; stopping anyway");
         }
         Ok(())
+    }
+}
+
+/// Completes when the server starts shutting down. If the [`App`] is gone without shutting
+/// down (its routes used on their own), nothing will ever stop the server, so it never does.
+async fn stopping(mut stop: watch::Receiver<bool>) {
+    if stop.wait_for(|s| *s).await.is_err() {
+        std::future::pending::<()>().await;
     }
 }
 
