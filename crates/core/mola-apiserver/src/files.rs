@@ -64,3 +64,76 @@ impl<T> Reloading<T> {
 pub(crate) fn read(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        sync::atomic::{AtomicUsize, Ordering},
+        time::Duration,
+    };
+
+    use super::*;
+
+    /// Calls of `count_loads`; only the test below uses it.
+    static LOADS: AtomicUsize = AtomicUsize::new(0);
+
+    /// Loads a number from the first file, counting each call.
+    fn count_loads(paths: &[PathBuf]) -> Result<u32, String> {
+        LOADS.fetch_add(1, Ordering::SeqCst);
+        read(&paths[0])?.trim().parse().map_err(|e| format!("{e}"))
+    }
+
+    /// Writes `text` and waits until the file's stamp shows the change.
+    fn rewrite(path: &PathBuf, text: &str) {
+        let before = stamp(std::slice::from_ref(path));
+        loop {
+            std::fs::write(path, text).unwrap();
+            if stamp(std::slice::from_ref(path)) != before {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn files_are_read_only_when_they_change() {
+        let dir = std::env::temp_dir().join(format!("mola-apiserver-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("value");
+        rewrite(&file, "1\n");
+        let loaded = || LOADS.load(Ordering::SeqCst);
+
+        let r = Reloading::new(vec![file.clone()], count_loads).unwrap();
+        assert_eq!(loaded(), 1);
+        // Unchanged files are not read again.
+        for _ in 0..3 {
+            assert_eq!(*r.get(), 1);
+        }
+        assert_eq!(loaded(), 1);
+
+        rewrite(&file, "22\n");
+        assert_eq!(*r.get(), 22);
+        assert_eq!(*r.get(), 22);
+        assert_eq!(loaded(), 2);
+
+        // A broken file is tried once; the last good value stays until the file changes.
+        rewrite(&file, "not a number\n");
+        for _ in 0..3 {
+            assert_eq!(*r.get(), 22);
+        }
+        assert_eq!(loaded(), 3, "a broken file was read more than once");
+        // A missing file too.
+        std::fs::remove_file(&file).unwrap();
+        for _ in 0..3 {
+            assert_eq!(*r.get(), 22);
+        }
+        assert_eq!(loaded(), 4, "a missing file was read more than once");
+
+        // Fixed files are read again.
+        rewrite(&file, "333\n");
+        assert_eq!(*r.get(), 333);
+        assert_eq!(loaded(), 5);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
