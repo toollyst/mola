@@ -8,6 +8,10 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+async-trait.workspace = true
+futures.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
 mola-types = { workspace = true }
 mola-workspace-hack = { version = "0.1", path = "../../../workspace-hack" }
 

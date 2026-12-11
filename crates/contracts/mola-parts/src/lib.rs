@@ -32,27 +32,9 @@ pub trait Part {
 
 // ---------- Storage and state ----------
 
-/// ResourceStore contract.
-///
-/// - Required: transactions, revision, watch
-/// - Optional capabilities: —
-pub mod resource_store {
-    /// Contract name.
-    pub const CONTRACT: &str = "resource_store";
-    /// Current contract version.
-    pub const VERSION: crate::ContractVersion = crate::ContractVersion { major: 0, minor: 1 };
-}
+pub mod resource_store;
 
-/// Lease contract.
-///
-/// - Required: acquire and renew, fencing token
-/// - Optional capabilities: —
-pub mod lease {
-    /// Contract name.
-    pub const CONTRACT: &str = "lease";
-    /// Current contract version.
-    pub const VERSION: crate::ContractVersion = crate::ContractVersion { major: 0, minor: 1 };
-}
+pub mod lease;
 
 /// Counter contract.
 ///

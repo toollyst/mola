@@ -8,6 +8,10 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+futures.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["time"] }
 mola-parts = { workspace = true }
 mola-types = { workspace = true }
 mola-workspace-hack = { version = "0.1", path = "../../../workspace-hack" }

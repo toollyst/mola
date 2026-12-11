@@ -15,4 +15,13 @@ publish = false
 # are managed by hakari.
 
 ### BEGIN HAKARI SECTION
+[dependencies]
+memchr = { version = "2" }
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "sync", "time"] }
+
+[build-dependencies]
+proc-macro2 = { version = "1" }
+quote = { version = "1" }
+syn = { version = "3", features = ["full", "visit-mut"] }
+
 ### END HAKARI SECTION
