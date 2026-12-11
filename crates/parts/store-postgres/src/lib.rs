@@ -99,11 +99,38 @@ pub(crate) struct Inner {
 
 /// Why `connect` failed.
 #[derive(Debug)]
-pub struct ConnectError(String);
+pub struct ConnectError {
+    message: String,
+    retryable: bool,
+}
+
+impl ConnectError {
+    /// A setting that will not work until it is changed.
+    fn config(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            retryable: false,
+        }
+    }
+
+    /// The database could not be reached or used; it may work later.
+    fn unreachable(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            retryable: true,
+        }
+    }
+
+    /// Whether trying again later may succeed: true for connection and database errors,
+    /// false for settings that are wrong in themselves.
+    pub fn is_retryable(&self) -> bool {
+        self.retryable
+    }
+}
 
 impl std::fmt::Display for ConnectError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "postgres: {}", self.0)
+        write!(f, "postgres: {}", self.message)
     }
 }
 
@@ -121,20 +148,24 @@ impl Postgres {
     /// Connects and creates the schema and tables if they do not exist.
     pub async fn connect(cfg: Config) -> Result<Self, ConnectError> {
         if !valid_schema(&cfg.schema) {
-            return Err(ConnectError(format!("invalid schema name {:?}", cfg.schema)));
+            return Err(ConnectError::config(format!(
+                "invalid schema name {:?}",
+                cfg.schema
+            )));
         }
-        let mut pg = tokio_postgres::Config::from_str(&cfg.url).map_err(|e| ConnectError(e.to_string()))?;
+        let mut pg = tokio_postgres::Config::from_str(&cfg.url)
+            .map_err(|e| ConnectError::config(format!("url: {}", unavailable(e))))?;
         // tokio-postgres reads a missing sslmode as `prefer`, which falls back to plain text.
         // Only `tls` decides; an explicit sslmode in the URL must agree with it.
         match (pg.get_ssl_mode(), cfg.tls.is_some()) {
             (SslMode::Require, false) => {
-                return Err(ConnectError(
-                    "the URL has sslmode=require but Config::tls is not set".into(),
+                return Err(ConnectError::config(
+                    "the URL has sslmode=require but Config::tls is not set",
                 ));
             }
             (SslMode::Disable, true) => {
-                return Err(ConnectError(
-                    "the URL has sslmode=disable but Config::tls is set".into(),
+                return Err(ConnectError::config(
+                    "the URL has sslmode=disable but Config::tls is set",
                 ));
             }
             _ => {}
@@ -148,7 +179,7 @@ impl Postgres {
             pg.application_name("mola");
         }
         let connector =
-            tls::Connector::new(cfg.tls.clone()).map_err(|e| ConnectError(format!("tls: {e}")))?;
+            tls::Connector::new(cfg.tls.clone()).map_err(|e| ConnectError::config(format!("tls: {e}")))?;
 
         let mgr = Manager::from_config(
             pg.clone(),
@@ -168,13 +199,16 @@ impl Postgres {
                 }
             }))
             .build()
-            .map_err(|e| ConnectError(e.to_string()))?;
+            .map_err(|e| ConnectError::config(e.to_string()))?;
 
-        let client = pool.get().await.map_err(|e| ConnectError(unavailable(e)))?;
+        let client = pool
+            .get()
+            .await
+            .map_err(|e| ConnectError::unreachable(unavailable(e)))?;
         client
             .batch_execute(&migration(&cfg.schema))
             .await
-            .map_err(|e| ConnectError(format!("creating tables: {}", unavailable(e))))?;
+            .map_err(|e| ConnectError::unreachable(format!("creating tables: {}", unavailable(e))))?;
 
         let channel = channel(&cfg.schema);
         Ok(Self {
@@ -275,6 +309,36 @@ mod tests {
         let mut cfg = Config::new(url);
         cfg.tls = tls;
         Postgres::connect(cfg).await.err().expect("must fail").to_string()
+    }
+
+    #[tokio::test]
+    async fn only_connection_errors_are_retryable() {
+        let retryable = |cfg: Config| async move {
+            Postgres::connect(cfg)
+                .await
+                .err()
+                .expect("must fail")
+                .is_retryable()
+        };
+        // Wrong settings: retrying cannot help.
+        let mut bad_schema = Config::new(NOWHERE);
+        bad_schema.schema = "Bad-Name".into();
+        assert!(!retryable(bad_schema).await);
+        assert!(!retryable(Config::new("not a url ://")).await);
+        let err = connect_err(&format!("{NOWHERE}?sslmode=bogus"), None).await;
+        assert!(
+            err.contains("url: invalid connection string") && err.contains("sslmode"),
+            "{err}"
+        );
+        assert!(!retryable(Config::new(format!("{NOWHERE}?sslmode=require"))).await);
+        let mut bad_tls = Config::new(NOWHERE);
+        bad_tls.tls = Some(Tls {
+            ca_file: Some(PathBuf::from("/nonexistent/ca.crt")),
+            ..Tls::default()
+        });
+        assert!(!retryable(bad_tls).await);
+        // Nothing listening: the database may come up later.
+        assert!(retryable(Config::new(NOWHERE)).await);
     }
 
     #[tokio::test]

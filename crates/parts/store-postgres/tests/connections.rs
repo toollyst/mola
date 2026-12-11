@@ -134,7 +134,14 @@ async fn watchers_recover_when_the_server_ends_the_listener() {
         pg.resource_store().create(obj("a")).await.unwrap();
         let rev = next_within(&mut w, Duration::from_secs(5), "listener did not come back").await;
         assert_eq!(rev, Revision(1));
-        assert_eq!(backends(&listener).await.len(), 1, "listening again");
+        // The change may arrive by the read after reconnecting; the new session shows up soon.
+        for _ in 0..50 {
+            if backends(&listener).await.len() == 1 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("not listening again: {:?}", backends(&listener).await);
     })
     .await;
 }

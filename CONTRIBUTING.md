@@ -52,6 +52,8 @@ cargo xtask openapi      # if mola-types changed
 cargo hakari generate    # if dependencies changed
 ```
 
+The workspace must also build with the oldest supported Rust, `rust-version` in the root `Cargo.toml`; CI checks it with `cargo +<rust-version> check --workspace --all-targets`.
+
 ## Fast local builds
 
 The workspace already keeps dev builds light (line tables only for our crates, no debuginfo for dependencies).

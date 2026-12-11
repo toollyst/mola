@@ -318,3 +318,154 @@ fn startup_failures_exit_1_before_connecting() {
     assert!(stdout.contains("only postgres"), "{stdout}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Forwards connections on `port` to `upstream` from now on, on background threads.
+fn forward(port: u16, upstream: String) {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", port)).expect("port taken meanwhile");
+    std::thread::spawn(move || {
+        for client in listener.incoming() {
+            let Ok(client) = client else { continue };
+            let Ok(server) = TcpStream::connect(&upstream) else {
+                continue;
+            };
+            for (mut from, mut to) in [
+                (client.try_clone().unwrap(), server.try_clone().unwrap()),
+                (server, client),
+            ] {
+                std::thread::spawn(move || {
+                    let _ = std::io::copy(&mut from, &mut to);
+                    let _ = to.shutdown(std::net::Shutdown::Both);
+                });
+            }
+        }
+    });
+}
+
+/// A port nothing listens on, for now.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+fn write_config(dir: &Path, url: &str, schema: &str) -> PathBuf {
+    std::fs::write(dir.join("tokens"), format!("{TOKEN},alice\n")).unwrap();
+    let config = dir.join("api-server.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "listen = \"127.0.0.1:0\"\n[auth]\ntoken_file = \"tokens\"\n\
+             [store]\nurl = {url:?}\nschema = \"{schema}\"\n[log]\nformat = \"json\"\n"
+        ),
+    )
+    .unwrap();
+    config
+}
+
+#[test]
+fn waits_for_postgres_that_starts_later() {
+    let Some(url) = test_url() else { return };
+    // The same database, reached through a port that is closed until the proxy opens it.
+    let (head, tail) = url.split_once('@').expect("user@host in the URL");
+    let (upstream, path) = tail.split_once('/').expect("/database in the URL");
+    let port = free_port();
+    let late_url = format!("{head}@127.0.0.1:{port}/{path}");
+    let dir = scratch("late");
+    let schema = schema_name() + "l";
+    let server = Server::start(&write_config(&dir, &late_url, &schema));
+
+    let first = server.log("startup step failed; retrying", Duration::from_secs(30));
+    assert_eq!(first["step"], "connect to the store");
+    assert_eq!(first["attempt"], 1);
+    assert_eq!(first["retry_in_ms"], 1000);
+    let second = server.log("startup step failed; retrying", Duration::from_secs(10));
+    assert_eq!(second["attempt"], 2);
+    assert_eq!(second["retry_in_ms"], 2000);
+
+    forward(port, upstream.replace("localhost", "127.0.0.1"));
+    let listening = server.log("listening", Duration::from_secs(15));
+    let addr: SocketAddr = listening["addr"].as_str().unwrap().parse().unwrap();
+    assert_eq!(http(addr, "GET", "/readyz", None, None).0, 200);
+    let (status, body) = http(addr, "GET", "/apis/core/v1/namespaces/default", Some(TOKEN), None);
+    assert_eq!(status, 200, "{body}");
+
+    drop(server);
+    drop_schema(&url, &schema);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn sigterm_while_waiting_for_postgres_exits_0() {
+    let dir = scratch("waiting");
+    let config = write_config(&dir, "postgres://u:p@127.0.0.1:1/db", "unused");
+    let mut server = Server::start(&config);
+    server.log("startup step failed; retrying", Duration::from_secs(30));
+    // During the 2 second wait after the second try.
+    let second = server.log("startup step failed; retrying", Duration::from_secs(5));
+    assert_eq!(second["retry_in_ms"], 2000);
+    sigterm(&server);
+    let status = server.wait(Duration::from_secs(1));
+    assert!(status.success(), "exit status {status}");
+    server.log("stopped", Duration::from_secs(1));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn wrong_store_settings_are_not_retried() {
+    let dir = scratch("no-retry");
+    for (url, expect) in [
+        ("postgres://u:p@127.0.0.1:1/db?sslmode=require", "sslmode=require"),
+        ("postgres://u:p@127.0.0.1:1/db?sslmode=bogus", "sslmode"),
+    ] {
+        let config = write_config(&dir, url, "unused");
+        let started = Instant::now();
+        let (code, stdout, _) = run(&["--config", config.to_str().unwrap()]);
+        assert_eq!(code, Some(1), "{stdout}");
+        assert!(stdout.contains(expect), "{stdout}");
+        assert!(!stdout.contains("retrying"), "{stdout}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+    let config = write_config(&dir, "postgres://u:p@127.0.0.1:1/db", "Bad-Schema");
+    let (code, stdout, _) = run(&["--config", config.to_str().unwrap()]);
+    assert_eq!(code, Some(1));
+    assert!(
+        stdout.contains("invalid schema name") && !stdout.contains("retrying"),
+        "{stdout}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn sigterm(server: &Server) {
+    let kill = Command::new("kill")
+        .args(["-TERM", &server.child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(kill.success());
+}
+
+#[test]
+fn postgres_that_never_answers_times_out_and_sigterm_still_works() {
+    // Accepts connections and keeps them open without a word.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = silent.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for conn in silent.incoming() {
+            held.push(conn);
+        }
+    });
+    let dir = scratch("silent");
+    let config = write_config(&dir, &format!("postgres://u:p@127.0.0.1:{port}/db"), "unused");
+    let mut server = Server::start(&config);
+    let failed = server.log("startup step failed; retrying", Duration::from_secs(20));
+    assert_eq!(failed["error"], "no answer within 10s");
+    assert_eq!(failed["attempt"], 1);
+    // In the middle of the second try, which hangs too.
+    std::thread::sleep(Duration::from_millis(1500));
+    sigterm(&server);
+    let status = server.wait(Duration::from_secs(1));
+    assert!(status.success(), "exit status {status}");
+    let _ = std::fs::remove_dir_all(dir);
+}

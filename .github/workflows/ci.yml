@@ -77,6 +77,26 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}   # only main saves the cache; PRs read it
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+  # Builds with the oldest Rust we support: `rust-version` in Cargo.toml
+  msrv:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the rust-version toolchain
+        run: |
+          msrv=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          test -n "$msrv"
+          rustup toolchain install "$msrv" --profile minimal
+          echo "MSRV=$msrv" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: msrv
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo +"$MSRV" check --workspace --all-targets --locked
+
   test:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
@@ -101,7 +121,7 @@ jobs:
   # Branch protection requires only this job
   ci-ok:
     if: always()
-    needs: [changes, fast, clippy, test]
+    needs: [changes, fast, clippy, msrv, test]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

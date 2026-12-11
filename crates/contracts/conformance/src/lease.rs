@@ -10,8 +10,9 @@ use crate::unique;
 
 type Leases = Arc<dyn Lease>;
 
-const TTL: Duration = Duration::from_millis(300);
-const PAST_TTL: Duration = Duration::from_millis(450);
+// Long enough that a busy machine (CI, parallel tests) still renews in time.
+const TTL: Duration = Duration::from_millis(1000);
+const PAST_TTL: Duration = Duration::from_millis(1500);
 const LONG: Duration = Duration::from_secs(30);
 
 fn lease_name(case: &str) -> String {
@@ -72,8 +73,8 @@ pub async fn expired_lease_goes_to_next_holder(l: Leases) {
 pub async fn renew_extends(l: Leases) {
     let n = lease_name("renew");
     let a = l.acquire(&n, "a", TTL).await.unwrap().unwrap();
-    for _ in 0..3 {
-        tokio::time::sleep(TTL / 2).await;
+    for _ in 0..4 {
+        tokio::time::sleep(TTL / 3).await;
         let r = l.renew(&a, TTL).await.expect("renewed in time");
         assert_eq!(r.token, a.token, "renewing keeps the token");
     }
