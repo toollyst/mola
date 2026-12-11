@@ -1,0 +1,16 @@
+[package]
+name = "mola-scheduler"
+description = "스케줄링 주기(대기열 → 거르기 → 점수 → 예약 → 기록)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mola-types = { workspace = true }
+mola-parts = { workspace = true }
+mola-runtime = { workspace = true }
+
+[lints]
+workspace = true

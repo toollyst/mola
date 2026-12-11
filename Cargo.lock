@@ -3,228 +3,228 @@
 version = 4
 
 [[package]]
-name = "aip-api-server-bin"
+name = "mola-api-server-bin"
 version = "0.1.0"
 dependencies = [
- "aip-apiserver",
- "aip-runtime",
- "aip-store-postgres",
+ "mola-apiserver",
+ "mola-runtime",
+ "mola-store-postgres",
 ]
 
 [[package]]
-name = "aip-apiserver"
+name = "mola-apiserver"
 version = "0.1.0"
 dependencies = [
- "aip-parts",
- "aip-runtime",
- "aip-types",
+ "mola-parts",
+ "mola-runtime",
+ "mola-types",
 ]
 
 [[package]]
-name = "aip-collector"
+name = "mola-collector"
 version = "0.1.0"
 dependencies = [
- "aip-parts",
- "aip-runtime",
- "aip-types",
+ "mola-parts",
+ "mola-runtime",
+ "mola-types",
 ]
 
 [[package]]
-name = "aip-conformance"
+name = "mola-conformance"
 version = "0.1.0"
 dependencies = [
- "aip-parts",
- "aip-types",
+ "mola-parts",
+ "mola-types",
 ]
 
 [[package]]
-name = "aip-controller"
+name = "mola-controller"
 version = "0.1.0"
 dependencies = [
- "aip-parts",
- "aip-runtime",
- "aip-types",
+ "mola-parts",
+ "mola-runtime",
+ "mola-types",
 ]
 
 [[package]]
-name = "aip-controller-manager-bin"
+name = "mola-controller-manager-bin"
 version = "0.1.0"
 dependencies = [
- "aip-controller",
- "aip-ctl-serving",
- "aip-runtime",
+ "mola-controller",
+ "mola-ctl-serving",
+ "mola-runtime",
 ]
 
 [[package]]
-name = "aip-ctl-serving"
+name = "mola-ctl-serving"
 version = "0.1.0"
 dependencies = [
- "aip-parts",
- "aip-types",
+ "mola-parts",
+ "mola-types",
 ]
 
 [[package]]
-name = "aip-dispatcher"
+name = "mola-dispatcher"
 version = "0.1.0"
 dependencies = [
- "aip-parts",
- "aip-runtime",
- "aip-types",
+ "mola-parts",
+ "mola-runtime",
+ "mola-types",
 ]
 
 [[package]]
-name = "aip-dispatcher-bin"
+name = "mola-dispatcher-bin"
 version = "0.1.0"
 dependencies = [
- "aip-dispatcher",
- "aip-provider-openai",
- "aip-runtime",
- "aip-source-http",
+ "mola-dispatcher",
+ "mola-provider-openai",
+ "mola-runtime",
+ "mola-source-http",
 ]
 
 [[package]]
-name = "aip-engine-vllm"
+name = "mola-engine-vllm"
 version = "0.1.0"
 dependencies = [
- "aip-parts",
- "aip-types",
+ "mola-parts",
+ "mola-types",
 ]
 
 [[package]]
-name = "aip-fakes"
+name = "mola-fakes"
 version = "0.1.0"
 dependencies = [
- "aip-parts",
- "aip-types",
+ "mola-parts",
+ "mola-types",
 ]
 
 [[package]]
-name = "aip-node-agent-bin"
+name = "mola-node-agent-bin"
 version = "0.1.0"
 dependencies = [
- "aip-nodeagent",
- "aip-runtime",
- "aip-runtime-cri",
+ "mola-nodeagent",
+ "mola-runtime",
+ "mola-runtime-cri",
 ]
 
 [[package]]
-name = "aip-nodeagent"
+name = "mola-nodeagent"
 version = "0.1.0"
 dependencies = [
- "aip-parts",
- "aip-runtime",
- "aip-types",
+ "mola-parts",
+ "mola-runtime",
+ "mola-types",
 ]
 
 [[package]]
-name = "aip-parts"
+name = "mola-parts"
 version = "0.1.0"
 dependencies = [
- "aip-types",
+ "mola-types",
 ]
 
 [[package]]
-name = "aip-parts-grpc"
+name = "mola-parts-grpc"
 version = "0.1.0"
 dependencies = [
- "aip-parts",
- "aip-types",
+ "mola-parts",
+ "mola-types",
 ]
 
 [[package]]
-name = "aip-provider-openai"
+name = "mola-provider-openai"
 version = "0.1.0"
 dependencies = [
- "aip-parts",
- "aip-types",
+ "mola-parts",
+ "mola-types",
 ]
 
 [[package]]
-name = "aip-runtime"
+name = "mola-runtime"
 version = "0.1.0"
 dependencies = [
- "aip-parts",
- "aip-types",
+ "mola-parts",
+ "mola-types",
 ]
 
 [[package]]
-name = "aip-runtime-cri"
+name = "mola-runtime-cri"
 version = "0.1.0"
 dependencies = [
- "aip-parts",
- "aip-types",
+ "mola-parts",
+ "mola-types",
 ]
 
 [[package]]
-name = "aip-sched-gpu-fit"
+name = "mola-sched-gpu-fit"
 version = "0.1.0"
 dependencies = [
- "aip-parts",
- "aip-types",
+ "mola-parts",
+ "mola-types",
 ]
 
 [[package]]
-name = "aip-scheduler"
+name = "mola-scheduler"
 version = "0.1.0"
 dependencies = [
- "aip-parts",
- "aip-runtime",
- "aip-types",
+ "mola-parts",
+ "mola-runtime",
+ "mola-types",
 ]
 
 [[package]]
-name = "aip-scheduler-bin"
+name = "mola-scheduler-bin"
 version = "0.1.0"
 dependencies = [
- "aip-runtime",
- "aip-sched-gpu-fit",
- "aip-scheduler",
+ "mola-runtime",
+ "mola-sched-gpu-fit",
+ "mola-scheduler",
 ]
 
 [[package]]
-name = "aip-serving"
+name = "mola-serving"
 version = "0.1.0"
 dependencies = [
- "aip-parts",
- "aip-runtime",
- "aip-types",
+ "mola-parts",
+ "mola-runtime",
+ "mola-types",
 ]
 
 [[package]]
-name = "aip-serving-bin"
+name = "mola-serving-bin"
 version = "0.1.0"
 dependencies = [
- "aip-engine-vllm",
- "aip-runtime",
- "aip-serving",
+ "mola-engine-vllm",
+ "mola-runtime",
+ "mola-serving",
 ]
 
 [[package]]
-name = "aip-source-http"
+name = "mola-source-http"
 version = "0.1.0"
 dependencies = [
- "aip-parts",
- "aip-types",
+ "mola-parts",
+ "mola-types",
 ]
 
 [[package]]
-name = "aip-store-postgres"
+name = "mola-store-postgres"
 version = "0.1.0"
 dependencies = [
- "aip-parts",
- "aip-types",
+ "mola-parts",
+ "mola-types",
 ]
 
 [[package]]
-name = "aip-trace-collector-bin"
+name = "mola-trace-collector-bin"
 version = "0.1.0"
 dependencies = [
- "aip-collector",
- "aip-runtime",
+ "mola-collector",
+ "mola-runtime",
 ]
 
 [[package]]
-name = "aip-types"
+name = "mola-types"
 version = "0.1.0"
 
 [[package]]

@@ -1,0 +1,15 @@
+[package]
+name = "mola-sched-gpu-fit"
+description = "스케줄러 파츠: GPU 조각 맞춤(거르기 · 점수)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mola-types = { workspace = true }
+mola-parts = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,11 +1,15 @@
 name: dco
 on:
   pull_request:
+concurrency:
+  group: dco-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   signoff:
     runs-on: ubuntu-latest
+    timeout-minutes: 2
     steps:
       - uses: actions/checkout@v4
         with:

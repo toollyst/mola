@@ -1,0 +1,15 @@
+[package]
+name = "mola-source-http"
+description = "Source 파츠의 HTTP 구현."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mola-types = { workspace = true }
+mola-parts = { workspace = true }
+
+[lints]
+workspace = true

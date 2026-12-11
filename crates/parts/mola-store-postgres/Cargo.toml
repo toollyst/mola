@@ -1,0 +1,15 @@
+[package]
+name = "mola-store-postgres"
+description = "ResourceStore · Lease 파츠의 Postgres 구현."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mola-types = { workspace = true }
+mola-parts = { workspace = true }
+
+[lints]
+workspace = true

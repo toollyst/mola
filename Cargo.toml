@@ -1,26 +1,26 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/contracts/aip-types",
-    "crates/contracts/aip-parts",
-    "crates/contracts/aip-parts-grpc",
-    "crates/contracts/aip-conformance",
-    "crates/contracts/aip-fakes",
-    "crates/core/aip-apiserver",
-    "crates/core/aip-scheduler",
-    "crates/core/aip-controller",
-    "crates/core/aip-dispatcher",
-    "crates/core/aip-nodeagent",
-    "crates/core/aip-collector",
-    "crates/core/aip-serving",
-    "crates/core/aip-runtime",
-    "crates/parts/aip-store-postgres",
-    "crates/parts/aip-source-http",
-    "crates/parts/aip-runtime-cri",
-    "crates/parts/aip-engine-vllm",
-    "crates/parts/aip-provider-openai",
-    "crates/parts/aip-sched-gpu-fit",
-    "crates/parts/aip-ctl-serving",
+    "crates/contracts/mola-types",
+    "crates/contracts/mola-parts",
+    "crates/contracts/mola-parts-grpc",
+    "crates/contracts/mola-conformance",
+    "crates/contracts/mola-fakes",
+    "crates/core/mola-apiserver",
+    "crates/core/mola-scheduler",
+    "crates/core/mola-controller",
+    "crates/core/mola-dispatcher",
+    "crates/core/mola-nodeagent",
+    "crates/core/mola-collector",
+    "crates/core/mola-serving",
+    "crates/core/mola-runtime",
+    "crates/parts/mola-store-postgres",
+    "crates/parts/mola-source-http",
+    "crates/parts/mola-runtime-cri",
+    "crates/parts/mola-engine-vllm",
+    "crates/parts/mola-provider-openai",
+    "crates/parts/mola-sched-gpu-fit",
+    "crates/parts/mola-ctl-serving",
     "bins/api-server",
     "bins/scheduler",
     "bins/controller-manager",
@@ -35,30 +35,37 @@ members = [
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
-repository = "https://github.com/aip-project/aip"
+repository = "https://github.com/toollyst/dev.chamomile"
 rust-version = "1.85"
 
 [workspace.dependencies]
-aip-types = { path = "crates/contracts/aip-types", version = "0.1.0" }
-aip-parts = { path = "crates/contracts/aip-parts", version = "0.1.0" }
-aip-parts-grpc = { path = "crates/contracts/aip-parts-grpc", version = "0.1.0" }
-aip-conformance = { path = "crates/contracts/aip-conformance", version = "0.1.0" }
-aip-fakes = { path = "crates/contracts/aip-fakes", version = "0.1.0" }
-aip-apiserver = { path = "crates/core/aip-apiserver", version = "0.1.0" }
-aip-scheduler = { path = "crates/core/aip-scheduler", version = "0.1.0" }
-aip-controller = { path = "crates/core/aip-controller", version = "0.1.0" }
-aip-dispatcher = { path = "crates/core/aip-dispatcher", version = "0.1.0" }
-aip-nodeagent = { path = "crates/core/aip-nodeagent", version = "0.1.0" }
-aip-collector = { path = "crates/core/aip-collector", version = "0.1.0" }
-aip-serving = { path = "crates/core/aip-serving", version = "0.1.0" }
-aip-runtime = { path = "crates/core/aip-runtime", version = "0.1.0" }
-aip-store-postgres = { path = "crates/parts/aip-store-postgres", version = "0.1.0" }
-aip-source-http = { path = "crates/parts/aip-source-http", version = "0.1.0" }
-aip-runtime-cri = { path = "crates/parts/aip-runtime-cri", version = "0.1.0" }
-aip-engine-vllm = { path = "crates/parts/aip-engine-vllm", version = "0.1.0" }
-aip-provider-openai = { path = "crates/parts/aip-provider-openai", version = "0.1.0" }
-aip-sched-gpu-fit = { path = "crates/parts/aip-sched-gpu-fit", version = "0.1.0" }
-aip-ctl-serving = { path = "crates/parts/aip-ctl-serving", version = "0.1.0" }
+mola-types = { path = "crates/contracts/mola-types", version = "0.1.0" }
+mola-parts = { path = "crates/contracts/mola-parts", version = "0.1.0" }
+mola-parts-grpc = { path = "crates/contracts/mola-parts-grpc", version = "0.1.0" }
+mola-conformance = { path = "crates/contracts/mola-conformance", version = "0.1.0" }
+mola-fakes = { path = "crates/contracts/mola-fakes", version = "0.1.0" }
+mola-apiserver = { path = "crates/core/mola-apiserver", version = "0.1.0" }
+mola-scheduler = { path = "crates/core/mola-scheduler", version = "0.1.0" }
+mola-controller = { path = "crates/core/mola-controller", version = "0.1.0" }
+mola-dispatcher = { path = "crates/core/mola-dispatcher", version = "0.1.0" }
+mola-nodeagent = { path = "crates/core/mola-nodeagent", version = "0.1.0" }
+mola-collector = { path = "crates/core/mola-collector", version = "0.1.0" }
+mola-serving = { path = "crates/core/mola-serving", version = "0.1.0" }
+mola-runtime = { path = "crates/core/mola-runtime", version = "0.1.0" }
+mola-store-postgres = { path = "crates/parts/mola-store-postgres", version = "0.1.0" }
+mola-source-http = { path = "crates/parts/mola-source-http", version = "0.1.0" }
+mola-runtime-cri = { path = "crates/parts/mola-runtime-cri", version = "0.1.0" }
+mola-engine-vllm = { path = "crates/parts/mola-engine-vllm", version = "0.1.0" }
+mola-provider-openai = { path = "crates/parts/mola-provider-openai", version = "0.1.0" }
+mola-sched-gpu-fit = { path = "crates/parts/mola-sched-gpu-fit", version = "0.1.0" }
+mola-ctl-serving = { path = "crates/parts/mola-ctl-serving", version = "0.1.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# 로컬 개발 빌드를 가볍게: 우리 코드는 줄 번호만, 의존 크레이트는 디버그 정보 없음
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

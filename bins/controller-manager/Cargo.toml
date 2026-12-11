@@ -1,5 +1,5 @@
 [package]
-name = "aip-controller-manager-bin"
+name = "mola-controller-manager-bin"
 description = "controller-manager 바이너리. 코어와 기본 파츠를 조립만 한다."
 version.workspace = true
 edition.workspace = true
@@ -7,13 +7,13 @@ license.workspace = true
 publish = false
 
 [[bin]]
-name = "aip-controller-manager"
+name = "mola-controller-manager"
 path = "src/main.rs"
 
 [dependencies]
-aip-runtime = { workspace = true }
-aip-controller = { workspace = true }
-aip-ctl-serving = { workspace = true }
+mola-runtime = { workspace = true }
+mola-controller = { workspace = true }
+mola-ctl-serving = { workspace = true }
 
 [lints]
 workspace = true

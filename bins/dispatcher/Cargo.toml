@@ -1,5 +1,5 @@
 [package]
-name = "aip-dispatcher-bin"
+name = "mola-dispatcher-bin"
 description = "dispatcher 바이너리. 코어와 기본 파츠를 조립만 한다."
 version.workspace = true
 edition.workspace = true
@@ -7,14 +7,14 @@ license.workspace = true
 publish = false
 
 [[bin]]
-name = "aip-dispatcher"
+name = "mola-dispatcher"
 path = "src/main.rs"
 
 [dependencies]
-aip-runtime = { workspace = true }
-aip-dispatcher = { workspace = true }
-aip-source-http = { workspace = true }
-aip-provider-openai = { workspace = true }
+mola-runtime = { workspace = true }
+mola-dispatcher = { workspace = true }
+mola-source-http = { workspace = true }
+mola-provider-openai = { workspace = true }
 
 [lints]
 workspace = true

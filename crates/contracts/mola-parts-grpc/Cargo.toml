@@ -1,0 +1,15 @@
+[package]
+name = "mola-parts-grpc"
+description = "외부 파츠용 gRPC 정의(api/proto)와 trait 연결."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mola-parts = { workspace = true }
+mola-types = { workspace = true }
+
+[lints]
+workspace = true

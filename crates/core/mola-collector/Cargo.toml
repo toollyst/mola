@@ -1,0 +1,16 @@
+[package]
+name = "mola-collector"
+description = "스풀 읽기 · 묶기 · 중복 거르기 · 재시도."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mola-types = { workspace = true }
+mola-parts = { workspace = true }
+mola-runtime = { workspace = true }
+
+[lints]
+workspace = true

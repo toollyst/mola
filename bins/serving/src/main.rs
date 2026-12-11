@@ -1,5 +1,5 @@
-//! aip-serving: 조립만 한다. 로직은 crates/core와 crates/parts에 둔다.
+//! mola-serving: 조립만 한다. 로직은 crates/core와 crates/parts에 둔다.
 
 fn main() {
-    println!("aip-serving {}", env!("CARGO_PKG_VERSION"));
+    println!("mola-serving {}", env!("CARGO_PKG_VERSION"));
 }

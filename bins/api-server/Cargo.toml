@@ -1,5 +1,5 @@
 [package]
-name = "aip-api-server-bin"
+name = "mola-api-server-bin"
 description = "api-server 바이너리. 코어와 기본 파츠를 조립만 한다."
 version.workspace = true
 edition.workspace = true
@@ -7,13 +7,13 @@ license.workspace = true
 publish = false
 
 [[bin]]
-name = "aip-api-server"
+name = "mola-api-server"
 path = "src/main.rs"
 
 [dependencies]
-aip-runtime = { workspace = true }
-aip-apiserver = { workspace = true }
-aip-store-postgres = { workspace = true }
+mola-runtime = { workspace = true }
+mola-apiserver = { workspace = true }
+mola-store-postgres = { workspace = true }
 
 [lints]
 workspace = true

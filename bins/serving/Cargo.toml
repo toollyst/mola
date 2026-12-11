@@ -1,5 +1,5 @@
 [package]
-name = "aip-serving-bin"
+name = "mola-serving-bin"
 description = "serving 바이너리. 코어와 기본 파츠를 조립만 한다."
 version.workspace = true
 edition.workspace = true
@@ -7,13 +7,13 @@ license.workspace = true
 publish = false
 
 [[bin]]
-name = "aip-serving"
+name = "mola-serving"
 path = "src/main.rs"
 
 [dependencies]
-aip-runtime = { workspace = true }
-aip-serving = { workspace = true }
-aip-engine-vllm = { workspace = true }
+mola-runtime = { workspace = true }
+mola-serving = { workspace = true }
+mola-engine-vllm = { workspace = true }
 
 [lints]
 workspace = true

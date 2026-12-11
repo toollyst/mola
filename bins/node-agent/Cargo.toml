@@ -1,5 +1,5 @@
 [package]
-name = "aip-node-agent-bin"
+name = "mola-node-agent-bin"
 description = "node-agent 바이너리. 코어와 기본 파츠를 조립만 한다."
 version.workspace = true
 edition.workspace = true
@@ -7,13 +7,13 @@ license.workspace = true
 publish = false
 
 [[bin]]
-name = "aip-node-agent"
+name = "mola-node-agent"
 path = "src/main.rs"
 
 [dependencies]
-aip-runtime = { workspace = true }
-aip-nodeagent = { workspace = true }
-aip-runtime-cri = { workspace = true }
+mola-runtime = { workspace = true }
+mola-nodeagent = { workspace = true }
+mola-runtime-cri = { workspace = true }
 
 [lints]
 workspace = true

@@ -1,5 +1,5 @@
 [package]
-name = "aip-scheduler-bin"
+name = "mola-scheduler-bin"
 description = "scheduler 바이너리. 코어와 기본 파츠를 조립만 한다."
 version.workspace = true
 edition.workspace = true
@@ -7,13 +7,13 @@ license.workspace = true
 publish = false
 
 [[bin]]
-name = "aip-scheduler"
+name = "mola-scheduler"
 path = "src/main.rs"
 
 [dependencies]
-aip-runtime = { workspace = true }
-aip-scheduler = { workspace = true }
-aip-sched-gpu-fit = { workspace = true }
+mola-runtime = { workspace = true }
+mola-scheduler = { workspace = true }
+mola-sched-gpu-fit = { workspace = true }
 
 [lints]
 workspace = true

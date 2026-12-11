@@ -47,7 +47,7 @@ fn deps_of(manifest: &str) -> Vec<String> {
             && !t.starts_with('#')
             && let Some((name, _)) = t.split_once('=')
         {
-            // `aip-x.workspace = true` 같은 점 표기도 이름만 뗀다.
+            // `mola-x.workspace = true` 같은 점 표기도 이름만 뗀다.
             let name = name.trim().trim_matches('"');
             out.push(name.split('.').next().unwrap_or(name).to_string());
         }
@@ -117,7 +117,7 @@ mod tests {
 
     #[test]
     fn parses_dependency_sections() {
-        let m = "[package]\nname = \"x\"\n[dependencies]\naip-parts = { workspace = true }\n# c\n[dev-dependencies]\naip-fakes.workspace = true\n[lints]\nworkspace = true\n";
-        assert_eq!(deps_of(m), vec!["aip-parts", "aip-fakes"]);
+        let m = "[package]\nname = \"x\"\n[dependencies]\nmola-parts = { workspace = true }\n# c\n[dev-dependencies]\nmola-fakes.workspace = true\n[lints]\nworkspace = true\n";
+        assert_eq!(deps_of(m), vec!["mola-parts", "mola-fakes"]);
     }
 }

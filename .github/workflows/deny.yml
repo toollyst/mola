@@ -1,0 +1,27 @@
+name: deny
+
+# 의존이 바뀔 때와 매주 한 번만 (보안 권고는 코드가 안 바뀌어도 새로 나옴)
+on:
+  pull_request:
+    paths: ['**/Cargo.toml', 'Cargo.lock', 'deny.toml']
+  push:
+    branches: [main]
+    paths: ['**/Cargo.toml', 'Cargo.lock', 'deny.toml']
+  schedule:
+    - cron: '0 0 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: deny-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deny:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
