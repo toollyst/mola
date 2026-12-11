@@ -1,26 +1,26 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/contracts/mola-types",
-    "crates/contracts/mola-parts",
-    "crates/contracts/mola-parts-grpc",
-    "crates/contracts/mola-conformance",
-    "crates/contracts/mola-fakes",
-    "crates/core/mola-apiserver",
-    "crates/core/mola-scheduler",
-    "crates/core/mola-controller",
-    "crates/core/mola-dispatcher",
-    "crates/core/mola-nodeagent",
-    "crates/core/mola-collector",
-    "crates/core/mola-serving",
-    "crates/core/mola-runtime",
-    "crates/parts/mola-store-postgres",
-    "crates/parts/mola-source-http",
-    "crates/parts/mola-runtime-cri",
-    "crates/parts/mola-engine-vllm",
-    "crates/parts/mola-provider-openai",
-    "crates/parts/mola-sched-gpu-fit",
-    "crates/parts/mola-ctl-serving",
+    "crates/contracts/types",
+    "crates/contracts/parts",
+    "crates/contracts/parts-grpc",
+    "crates/contracts/conformance",
+    "crates/contracts/fakes",
+    "crates/core/apiserver",
+    "crates/core/scheduler",
+    "crates/core/controller",
+    "crates/core/dispatcher",
+    "crates/core/nodeagent",
+    "crates/core/collector",
+    "crates/core/serving",
+    "crates/core/runtime",
+    "crates/parts/store-postgres",
+    "crates/parts/source-http",
+    "crates/parts/runtime-cri",
+    "crates/parts/engine-vllm",
+    "crates/parts/provider-openai",
+    "crates/parts/sched-gpu-fit",
+    "crates/parts/ctl-serving",
     "bins/api-server",
     "bins/scheduler",
     "bins/controller-manager",
@@ -40,26 +40,26 @@ repository = "https://github.com/toollyst/mola"
 rust-version = "1.88"
 
 [workspace.dependencies]
-mola-types = { path = "crates/contracts/mola-types", version = "0.1.0" }
-mola-parts = { path = "crates/contracts/mola-parts", version = "0.1.0" }
-mola-parts-grpc = { path = "crates/contracts/mola-parts-grpc", version = "0.1.0" }
-mola-conformance = { path = "crates/contracts/mola-conformance", version = "0.1.0" }
-mola-fakes = { path = "crates/contracts/mola-fakes", version = "0.1.0" }
-mola-apiserver = { path = "crates/core/mola-apiserver", version = "0.1.0" }
-mola-scheduler = { path = "crates/core/mola-scheduler", version = "0.1.0" }
-mola-controller = { path = "crates/core/mola-controller", version = "0.1.0" }
-mola-dispatcher = { path = "crates/core/mola-dispatcher", version = "0.1.0" }
-mola-nodeagent = { path = "crates/core/mola-nodeagent", version = "0.1.0" }
-mola-collector = { path = "crates/core/mola-collector", version = "0.1.0" }
-mola-serving = { path = "crates/core/mola-serving", version = "0.1.0" }
-mola-runtime = { path = "crates/core/mola-runtime", version = "0.1.0" }
-mola-store-postgres = { path = "crates/parts/mola-store-postgres", version = "0.1.0" }
-mola-source-http = { path = "crates/parts/mola-source-http", version = "0.1.0" }
-mola-runtime-cri = { path = "crates/parts/mola-runtime-cri", version = "0.1.0" }
-mola-engine-vllm = { path = "crates/parts/mola-engine-vllm", version = "0.1.0" }
-mola-provider-openai = { path = "crates/parts/mola-provider-openai", version = "0.1.0" }
-mola-sched-gpu-fit = { path = "crates/parts/mola-sched-gpu-fit", version = "0.1.0" }
-mola-ctl-serving = { path = "crates/parts/mola-ctl-serving", version = "0.1.0" }
+mola-types = { path = "crates/contracts/types", version = "0.1.0" }
+mola-parts = { path = "crates/contracts/parts", version = "0.1.0" }
+mola-parts-grpc = { path = "crates/contracts/parts-grpc", version = "0.1.0" }
+mola-conformance = { path = "crates/contracts/conformance", version = "0.1.0" }
+mola-fakes = { path = "crates/contracts/fakes", version = "0.1.0" }
+mola-apiserver = { path = "crates/core/apiserver", version = "0.1.0" }
+mola-scheduler = { path = "crates/core/scheduler", version = "0.1.0" }
+mola-controller = { path = "crates/core/controller", version = "0.1.0" }
+mola-dispatcher = { path = "crates/core/dispatcher", version = "0.1.0" }
+mola-nodeagent = { path = "crates/core/nodeagent", version = "0.1.0" }
+mola-collector = { path = "crates/core/collector", version = "0.1.0" }
+mola-serving = { path = "crates/core/serving", version = "0.1.0" }
+mola-runtime = { path = "crates/core/runtime", version = "0.1.0" }
+mola-store-postgres = { path = "crates/parts/store-postgres", version = "0.1.0" }
+mola-source-http = { path = "crates/parts/source-http", version = "0.1.0" }
+mola-runtime-cri = { path = "crates/parts/runtime-cri", version = "0.1.0" }
+mola-engine-vllm = { path = "crates/parts/engine-vllm", version = "0.1.0" }
+mola-provider-openai = { path = "crates/parts/provider-openai", version = "0.1.0" }
+mola-sched-gpu-fit = { path = "crates/parts/sched-gpu-fit", version = "0.1.0" }
+mola-ctl-serving = { path = "crates/parts/ctl-serving", version = "0.1.0" }
 
 # Third-party crates. Pin here; members use `x.workspace = true`.
 async-trait = "0.1"

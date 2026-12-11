@@ -23,19 +23,49 @@ fn allowed(from: &str, to: &str) -> bool {
     )
 }
 
-fn crate_groups(root: &Path) -> HashMap<String, &'static str> {
+/// A crate under `crates/`: its group and manifest.
+struct Member {
+    group: &'static str,
+    manifest: String,
+}
+
+/// Crates under `crates/<group>/`, by package name. Directory names may differ from it.
+fn crate_groups(root: &Path) -> Result<HashMap<String, Member>, String> {
     let mut m = HashMap::new();
-    for g in GROUPS {
-        let Ok(rd) = fs::read_dir(root.join("crates").join(g)) else {
+    for group in GROUPS {
+        let Ok(rd) = fs::read_dir(root.join("crates").join(group)) else {
             continue;
         };
         for e in rd.flatten() {
-            if e.path().join("Cargo.toml").exists() {
-                m.insert(e.file_name().to_string_lossy().into_owned(), g);
-            }
+            let path = e.path().join("Cargo.toml");
+            let Ok(manifest) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let name =
+                package_name(&manifest).ok_or_else(|| format!("{}: no package name", path.display()))?;
+            m.insert(name, Member { group, manifest });
         }
     }
-    m
+    Ok(m)
+}
+
+/// The `name` in the `[package]` section.
+fn package_name(manifest: &str) -> Option<String> {
+    let mut in_package = false;
+    for line in manifest.lines() {
+        let t = line.trim();
+        if t.starts_with('[') {
+            in_package = t == "[package]";
+            continue;
+        }
+        if in_package
+            && let Some((key, value)) = t.split_once('=')
+            && key.trim() == "name"
+        {
+            return Some(value.trim().trim_matches('"').to_string());
+        }
+    }
+    None
 }
 
 /// Dependency names listed in `[*dependencies]` sections.
@@ -62,13 +92,12 @@ fn deps_of(manifest: &str) -> Vec<String> {
 }
 
 fn check_deps(root: &Path) -> Result<usize, Vec<String>> {
-    let groups = crate_groups(root);
+    let members = crate_groups(root).map_err(|e| vec![e])?;
     let mut errs = Vec::new();
-    for (name, from) in &groups {
-        let manifest = fs::read_to_string(root.join("crates").join(from).join(name).join("Cargo.toml"))
-            .expect("read Cargo.toml");
-        for d in deps_of(&manifest) {
-            if let Some(to) = groups.get(&d)
+    for (name, member) in &members {
+        let from = member.group;
+        for d in deps_of(&member.manifest) {
+            if let Some(to) = members.get(&d).map(|m| m.group)
                 && !allowed(from, to)
             {
                 errs.push(format!("{name} ({from}) → {d} ({to}): not allowed"));
@@ -76,8 +105,9 @@ fn check_deps(root: &Path) -> Result<usize, Vec<String>> {
         }
     }
     if errs.is_empty() {
-        Ok(groups.len())
+        Ok(members.len())
     } else {
+        errs.sort();
         Err(errs)
     }
 }
@@ -147,5 +177,23 @@ mod tests {
     fn parses_dependency_sections() {
         let m = "[package]\nname = \"x\"\n[dependencies]\nmola-parts = { workspace = true }\n# c\n[dev-dependencies]\nmola-fakes.workspace = true\n[lints]\nworkspace = true\n";
         assert_eq!(deps_of(m), vec!["mola-parts", "mola-fakes"]);
+    }
+
+    #[test]
+    fn reads_the_package_name() {
+        let m = "[package]\nversion = \"0.1\"\nname = \"mola-x\"\n[dependencies]\nname = \"y\"\n";
+        assert_eq!(package_name(m).as_deref(), Some("mola-x"));
+        assert_eq!(package_name("[dependencies]\nname = \"y\"\n"), None);
+    }
+
+    #[test]
+    fn checks_the_real_workspace() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let members = crate_groups(root).unwrap();
+        // Directory names drop the `mola-` prefix; the check goes by package name.
+        assert_eq!(members["mola-apiserver"].group, "core");
+        assert_eq!(members["mola-store-postgres"].group, "parts");
+        assert_eq!(members["mola-types"].group, "contracts");
+        assert!(check_deps(root).is_ok());
     }
 }
