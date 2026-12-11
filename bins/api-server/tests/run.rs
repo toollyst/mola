@@ -1,0 +1,320 @@
+//! Runs the binary: against Postgres when `MOLA_TEST_POSTGRES_URL` is set (required in CI),
+//! and without it for the failures that come before connecting.
+#![cfg(unix)]
+
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::{SocketAddr, TcpStream},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::mpsc,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use serde_json::{Value, json};
+
+const BIN: &str = env!("CARGO_BIN_EXE_mola-api-server");
+const TOKEN: &str = "test-token";
+
+fn test_url() -> Option<String> {
+    let url = std::env::var("MOLA_TEST_POSTGRES_URL").ok();
+    assert!(
+        url.is_some() || std::env::var_os("CI").is_none(),
+        "CI must set MOLA_TEST_POSTGRES_URL"
+    );
+    url
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("mola-api-server-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A schema name the store-postgres tests' sweep recognises and drops if this test is killed.
+fn schema_name() -> String {
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    format!("t_{secs:x}_{}_bin", std::process::id())
+}
+
+fn drop_schema(url: &str, schema: &str) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let (client, conn) = tokio_postgres::connect(url, tokio_postgres::NoTls).await.unwrap();
+        tokio::spawn(conn);
+        client
+            .batch_execute(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE"))
+            .await
+            .unwrap();
+    });
+}
+
+/// The server process and its log lines, parsed from JSON.
+struct Server {
+    child: Child,
+    logs: mpsc::Receiver<Value>,
+}
+
+impl Server {
+    fn start(config: &Path) -> Self {
+        let mut child = Command::new(BIN)
+            .arg("--config")
+            .arg(config)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (tx, logs) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                let value = serde_json::from_str(&line).unwrap_or_else(|_| json!({ "raw": line }));
+                if tx.send(value).is_err() {
+                    break;
+                }
+            }
+        });
+        Self { child, logs }
+    }
+
+    /// Waits for a log line whose message is `message`.
+    fn log(&self, message: &str, timeout: Duration) -> Value {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.logs.recv_timeout(left) {
+                Ok(line) if line["message"] == message => return line,
+                Ok(line) => eprintln!("server: {line}"),
+                Err(e) => panic!("no {message:?} log line: {e}"),
+            }
+        }
+    }
+
+    fn wait(&mut self, timeout: Duration) -> std::process::ExitStatus {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "server did not exit");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// One HTTP/1.1 request on a new connection; returns the status and the raw body.
+fn http(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    body: Option<Value>,
+) -> (u16, String) {
+    let mut s = TcpStream::connect(addr).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    s.write_all(request(method, path, token, body).as_bytes())
+        .unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    let status = out[9..12].parse().unwrap();
+    let body = out
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b.to_owned())
+        .unwrap_or_default();
+    (status, body)
+}
+
+fn request(method: &str, path: &str, token: Option<&str>, body: Option<Value>) -> String {
+    let body = body.map(|b| b.to_string()).unwrap_or_default();
+    let auth = token
+        .map(|t| format!("Authorization: Bearer {t}\r\n"))
+        .unwrap_or_default();
+    format!(
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\n{auth}Content-Type: application/json\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// Reads from `s` until `needle` appears; panics on timeout or end of stream.
+fn read_until(s: &mut TcpStream, seen: &mut String, needle: &str) {
+    let mut buf = [0u8; 4096];
+    while !seen.contains(needle) {
+        let n = s.read(&mut buf).expect("read");
+        assert!(n > 0, "stream ended before {needle:?}: {seen}");
+        seen.push_str(&String::from_utf8_lossy(&buf[..n]));
+    }
+}
+
+#[test]
+fn serves_postgres_and_stops_on_sigterm() {
+    let Some(url) = test_url() else { return };
+    let dir = scratch("run");
+    let schema = schema_name();
+    std::fs::write(dir.join("tokens"), format!("{TOKEN},alice\n")).unwrap();
+    let config = dir.join("api-server.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "listen = \"127.0.0.1:0\"\n\
+             [auth]\ntoken_file = \"tokens\"\n\
+             [store]\nurl = {url:?}\nschema = \"{schema}\"\nmax_connections = 4\n\
+             [log]\nlevel = \"info\"\nformat = \"json\"\n"
+        ),
+    )
+    .unwrap();
+
+    let mut server = Server::start(&config);
+    let listening = server.log("listening", Duration::from_secs(30));
+    let addr: SocketAddr = listening["addr"].as_str().unwrap().parse().unwrap();
+    assert_eq!(listening["tls"], false);
+
+    assert_eq!(http(addr, "GET", "/readyz", None, None).0, 200);
+    assert_eq!(http(addr, "GET", "/apis/core/v1/namespaces", None, None).0, 401);
+    let (status, body) = http(addr, "GET", "/apis/core/v1/namespaces/default", Some(TOKEN), None);
+    assert_eq!(status, 200, "the default namespace exists: {body}");
+
+    // A watch, then a change it sees.
+    let mut watch = TcpStream::connect(addr).unwrap();
+    watch.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    watch
+        .write_all(
+            request(
+                "GET",
+                "/apis/core/v1/namespaces/default/models?watch=true",
+                Some(TOKEN),
+                None,
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    let mut seen = String::new();
+    read_until(&mut watch, &mut seen, "\r\n\r\n");
+    assert!(seen.starts_with("HTTP/1.1 200"), "{seen}");
+
+    let model = json!({
+        "apiVersion": "core/v1",
+        "kind": "Model",
+        "metadata": { "name": "chat" },
+        "spec": { "task": "chat", "targets": [{ "provider": { "name": "up", "model": "m" } }] },
+    });
+    let (status, body) = http(
+        addr,
+        "POST",
+        "/apis/core/v1/namespaces/default/models",
+        Some(TOKEN),
+        Some(model),
+    );
+    assert_eq!(status, 201, "{body}");
+    read_until(&mut watch, &mut seen, "\"ADDED\"");
+
+    // SIGTERM: the watch ends, the process exits cleanly.
+    let kill = Command::new("kill")
+        .args(["-TERM", &server.child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(kill.success());
+    let mut rest = String::new();
+    watch
+        .read_to_string(&mut rest)
+        .expect("the watch ends at shutdown");
+    let status = server.wait(Duration::from_secs(15));
+    assert!(status.success(), "exit status {status}");
+
+    // What was written is in Postgres, in the configured schema.
+    let again = Server::start(&config);
+    let addr: SocketAddr = again.log("listening", Duration::from_secs(30))["addr"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let (status, body) = http(
+        addr,
+        "GET",
+        "/apis/core/v1/namespaces/default/models/chat",
+        Some(TOKEN),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    drop(again);
+
+    drop_schema(&url, &schema);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn run(args: &[&str]) -> (Option<i32>, String, String) {
+    let out = Command::new(BIN).args(args).output().unwrap();
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn bad_arguments_and_configs_exit_2() {
+    let (code, stdout, _) = run(&["--version"]);
+    assert_eq!(code, Some(0));
+    assert!(stdout.starts_with("mola-api-server "), "{stdout}");
+
+    let (code, _, stderr) = run(&[]);
+    assert_eq!(code, Some(2));
+    assert!(
+        stderr.contains("--config is required") && stderr.contains("usage"),
+        "{stderr}"
+    );
+
+    let dir = scratch("bad");
+    let (code, _, stderr) = run(&["--config", dir.join("missing.toml").to_str().unwrap()]);
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("missing.toml"), "{stderr}");
+
+    let config = dir.join("typo.toml");
+    std::fs::write(
+        &config,
+        "[auth]\ntoken_file = \"t\"\n[store]\nurl = \"postgres://x\"\nshema = \"a\"\n",
+    )
+    .unwrap();
+    let (code, _, stderr) = run(&["--config", config.to_str().unwrap()]);
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("shema"), "{stderr}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn startup_failures_exit_1_before_connecting() {
+    let dir = scratch("startup");
+    let config = dir.join("api-server.toml");
+    // The token file is checked before the store is contacted.
+    std::fs::write(
+        &config,
+        "[auth]\ntoken_file = \"missing-tokens\"\n[store]\nurl = \"postgres://127.0.0.1:1/x\"\n[log]\nformat = \"json\"\n",
+    )
+    .unwrap();
+    let (code, stdout, _) = run(&["--config", config.to_str().unwrap()]);
+    assert_eq!(code, Some(1));
+    assert!(stdout.contains("missing-tokens"), "{stdout}");
+
+    std::fs::write(dir.join("tokens"), "t,alice\n").unwrap();
+    std::fs::write(
+        &config,
+        "[auth]\ntoken_file = \"tokens\"\n[store]\nurl = \"mysql://127.0.0.1/x\"\n[log]\nformat = \"json\"\n",
+    )
+    .unwrap();
+    let (code, stdout, _) = run(&["--config", config.to_str().unwrap()]);
+    assert_eq!(code, Some(1));
+    assert!(stdout.contains("only postgres"), "{stdout}");
+    let _ = std::fs::remove_dir_all(dir);
+}

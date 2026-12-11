@@ -23,7 +23,7 @@ CI blocks pull requests with commits that lack a `Signed-off-by: Name <email>` l
 
 ## Tests that need Postgres
 
-`mola-store-postgres` runs the contract suites against a real database when `MOLA_TEST_POSTGRES_URL` is set. Without it these tests are skipped locally; CI always runs them.
+`mola-store-postgres` runs the contract suites against a real database when `MOLA_TEST_POSTGRES_URL` is set, and the `mola-api-server` binary test runs the server against it. Without it these tests are skipped locally; CI always runs them.
 
 With Docker, `dev/test-postgres.sh` starts a throwaway Postgres on port 35432 that keeps its data in memory. It also creates test certificates and turns on TLS; set `MOLA_TEST_POSTGRES_CERTS` to run the TLS tests. CI uses the same script.
 

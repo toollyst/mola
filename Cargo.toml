@@ -37,7 +37,7 @@ version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/toollyst/mola"
-rust-version = "1.87"
+rust-version = "1.88"
 
 [workspace.dependencies]
 mola-types = { path = "crates/contracts/mola-types", version = "0.1.0" }
@@ -63,9 +63,15 @@ mola-ctl-serving = { path = "crates/parts/mola-ctl-serving", version = "0.1.0" }
 
 # Third-party crates. Pin here; members use `x.workspace = true`.
 async-trait = "0.1"
+axum = { version = "0.8", default-features = false, features = ["json", "query", "http1", "http2"] }
 deadpool-postgres = { version = "0.15", default-features = false, features = ["rt_tokio_1"] }
 futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "http2", "server"] }
+hyper-util = { version = "0.1", features = ["server", "server-auto", "server-graceful", "service", "tokio", "http1", "http2"] }
 jiff = { version = "1.1", features = ["serde"] }
+# Test certificates.
+rcgen = "0.14"
 # TLS: ring rather than aws-lc-rs, which needs a C toolchain and builds slowly.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
@@ -75,6 +81,11 @@ serde_json = "1.0"
 tokio = { version = "1.54", default-features = false }
 tokio-postgres = { version = "0.7", default-features = false, features = ["runtime", "with-serde_json-1", "with-jiff-1"] }
 tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["ring"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "ansi", "json"] }
 uuid = { version = "1", features = ["serde"] }
 
 [workspace.lints.rust]
