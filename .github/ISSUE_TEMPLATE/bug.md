@@ -1,10 +1,10 @@
 ---
-name: 버그
-about: 동작이 설계와 다를 때
+name: Bug
+about: Behavior differs from the design
 ---
 
-## 무엇이
+## What happened
 
-## 다시 만드는 법
+## How to reproduce
 
-## 버전 · 환경
+## Version and environment

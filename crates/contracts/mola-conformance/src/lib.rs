@@ -1,1 +1,1 @@
-//! 계약마다 적합성 테스트 묶음. 구현은 이것을 통과해야 한다.
+//! Conformance test suite per contract. Every implementation must pass it.

@@ -1,6 +1,6 @@
-# 디렉터리마다 담당. 담당이 정해지면 주석을 풀고 GitHub 팀 이름을 넣는다.
-# /api/                 <코어 팀>
-# /crates/contracts/    <코어 팀>
-# /crates/core/         <코어 팀>
-# /crates/parts/        <파츠마다 담당>
-# /plugins/             <플러그인마다 담당>
+# Owners per directory. Uncomment and add GitHub teams once owners are decided.
+# /api/                 <core team>
+# /crates/contracts/    <core team>
+# /crates/core/         <core team>
+# /crates/parts/        <owner per part>
+# /plugins/             <owner per plugin>

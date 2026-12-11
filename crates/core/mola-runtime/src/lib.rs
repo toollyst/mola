@@ -1,1 +1,1 @@
-//! 설정 URL로 파츠 구현 조립 · 지표 · 로그 공통.
+//! Assembles part implementations from config URLs; shared metrics and logging.

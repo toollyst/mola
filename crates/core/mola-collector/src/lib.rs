@@ -1,1 +1,1 @@
-//! 스풀 읽기 · 묶기 · 중복 거르기 · 재시도.
+//! Reads spool files, batches, deduplicates and retries.

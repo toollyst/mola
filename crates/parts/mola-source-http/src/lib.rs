@@ -1,1 +1,1 @@
-//! Source 파츠의 HTTP 구현.
+//! HTTP implementation of the Source part.

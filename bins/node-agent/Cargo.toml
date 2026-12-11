@@ -1,6 +1,6 @@
 [package]
 name = "mola-node-agent-bin"
-description = "node-agent 바이너리. 코어와 기본 파츠를 조립만 한다."
+description = "The node-agent binary. It only assembles the core and default parts."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,1 +1,1 @@
-//! 서빙 복제본: 헬스 · 신호 · 요청 받기 · LoRA 올리기.
+//! Serving replica: health, engine signals, request intake, LoRA loading.

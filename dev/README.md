@@ -1,1 +1,1 @@
-기여자용 로컬 실행(한 머신에 전부, 가짜 엔진). 배포용이 아니다.
+Local setup for contributors (everything on one machine, fake engine). Not for deployment.

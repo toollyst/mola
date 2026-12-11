@@ -1,1 +1,1 @@
-//! 요청 경로 단계 순서 · 스트림 · 재시도 · 바이트 수용.
+//! Request path: stage order, streaming, retries, byte admission.

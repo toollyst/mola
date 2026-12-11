@@ -63,7 +63,7 @@ mola-ctl-serving = { path = "crates/parts/mola-ctl-serving", version = "0.1.0" }
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
-# 로컬 개발 빌드를 가볍게: 우리 코드는 줄 번호만, 의존 크레이트는 디버그 정보 없음
+# Lighter local dev builds: line tables only for our code, no debuginfo for dependencies
 [profile.dev]
 debug = "line-tables-only"
 

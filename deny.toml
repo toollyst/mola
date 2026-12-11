@@ -15,7 +15,7 @@ allow = [
 ]
 confidence-threshold = 0.9
 unused-allowed-license = "allow"
-# AGPL · SSPL · GPL 계열은 allow에 없어서 막힌다.
+# AGPL, SSPL and GPL are not in the allow list, so they are rejected.
 
 [bans]
 multiple-versions = "warn"

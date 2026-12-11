@@ -1,6 +1,6 @@
 [package]
 name = "mola-serving"
-description = "서빙 복제본: 헬스 · 신호 · 요청 받기 · LoRA 올리기."
+description = "Serving replica: health, engine signals, request intake, LoRA loading."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

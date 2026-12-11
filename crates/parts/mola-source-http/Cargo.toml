@@ -1,6 +1,6 @@
 [package]
 name = "mola-source-http"
-description = "Source 파츠의 HTTP 구현."
+description = "HTTP implementation of the Source part."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

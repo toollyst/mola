@@ -1,6 +1,6 @@
 [package]
 name = "mola-provider-openai"
-description = "Provider 파츠의 OpenAI 형식 구현."
+description = "OpenAI-format implementation of the Provider part."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "mola-collector"
-description = "스풀 읽기 · 묶기 · 중복 거르기 · 재시도."
+description = "Reads spool files, batches, deduplicates and retries."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

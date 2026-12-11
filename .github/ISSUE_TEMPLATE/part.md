@@ -1,10 +1,10 @@
 ---
-name: 파츠 제안
-about: 새 파츠 구현이나 계약 변경 제안
+name: Part proposal
+about: Propose a new part implementation or a contract change
 ---
 
-## 계약
+## Contract
 
-## 구현 대상
+## Target system
 
-## 선택 기능
+## Optional capabilities

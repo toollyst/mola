@@ -1,4 +1,4 @@
-//! mola-serving: 조립만 한다. 로직은 crates/core와 crates/parts에 둔다.
+//! mola-serving: assembly only. Logic lives in crates/core and crates/parts.
 
 fn main() {
     println!("mola-serving {}", env!("CARGO_PKG_VERSION"));

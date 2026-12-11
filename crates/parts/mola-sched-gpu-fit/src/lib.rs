@@ -1,1 +1,1 @@
-//! 스케줄러 파츠: GPU 조각 맞춤(거르기 · 점수).
+//! Scheduler part: GPU slice fit (filter and score).

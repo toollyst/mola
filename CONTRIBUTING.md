@@ -1,27 +1,27 @@
-# 기여 안내
+# Contributing
 
 ## DCO
 
-모든 커밋에 [Developer Certificate of Origin](https://developercertificate.org/) 서명을 붙인다.
+Every commit must carry a [Developer Certificate of Origin](https://developercertificate.org/) sign-off.
 
 ```sh
 git commit -s
 ```
 
-`Signed-off-by: 이름 <이메일>` 줄이 없으면 CI가 PR을 막는다.
+CI blocks pull requests with commits that lack a `Signed-off-by: Name <email>` line.
 
-## 코어와 파츠
+## Core and parts
 
-- 코어(`crates/core`)와 파츠(`crates/parts`)는 계약(`crates/contracts`)에만 의존한다.
-- 코어가 파츠를, 파츠가 다른 파츠를 직접 부르지 않는다. `cargo xtask deps`가 검사한다.
-- 새 파츠 구현은 그 계약의 적합성 테스트(`mola-conformance`)를 통과해야 한다.
-- 계약을 바꾸는 PR은 계약 버전을 올리고, 코어는 한 버전 전 계약까지 받게 둔다.
+- The core (`crates/core`) and parts (`crates/parts`) depend only on the contracts (`crates/contracts`).
+- The core never calls a part directly, and a part never calls another part directly. `cargo xtask deps` checks this.
+- A new part implementation must pass its contract's conformance tests (`mola-conformance`).
+- A pull request that changes a contract bumps the contract version, and the core keeps accepting the previous version.
 
-## PR 전에
+## Before opening a pull request
 
 ```sh
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo nextest run --workspace
 cargo xtask deps
 ```

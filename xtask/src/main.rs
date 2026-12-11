@@ -1,10 +1,10 @@
-//! 저장소 작업. `cargo xtask <명령>`
+//! Repository tasks. `cargo xtask <command>`
 //!
-//! - `deps`: 크레이트 의존 방향 검사
+//! - `deps`: checks crate dependency direction
 //!   - contracts → contracts
 //!   - core → contracts, core
 //!   - parts → contracts
-//!   - bins → 아무거나
+//!   - bins → anything
 
 use std::{collections::HashMap, fs, path::Path, process::ExitCode};
 
@@ -32,7 +32,7 @@ fn crate_groups(root: &Path) -> HashMap<String, &'static str> {
     m
 }
 
-/// `[dependencies]` 계열 절에 나오는 의존 이름.
+/// Dependency names listed in `[*dependencies]` sections.
 fn deps_of(manifest: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut in_deps = false;
@@ -47,7 +47,7 @@ fn deps_of(manifest: &str) -> Vec<String> {
             && !t.starts_with('#')
             && let Some((name, _)) = t.split_once('=')
         {
-            // `mola-x.workspace = true` 같은 점 표기도 이름만 뗀다.
+            // Dotted keys like `mola-x.workspace = true` keep only the name.
             let name = name.trim().trim_matches('"');
             out.push(name.split('.').next().unwrap_or(name).to_string());
         }
@@ -60,12 +60,12 @@ fn check_deps(root: &Path) -> Result<usize, Vec<String>> {
     let mut errs = Vec::new();
     for (name, from) in &groups {
         let manifest = fs::read_to_string(root.join("crates").join(from).join(name).join("Cargo.toml"))
-            .expect("Cargo.toml 읽기");
+            .expect("read Cargo.toml");
         for d in deps_of(&manifest) {
             if let Some(to) = groups.get(&d)
                 && !allowed(from, to)
             {
-                errs.push(format!("{name} ({from}) → {d} ({to}): 허용 안 됨"));
+                errs.push(format!("{name} ({from}) → {d} ({to}): not allowed"));
             }
         }
     }
@@ -79,11 +79,11 @@ fn check_deps(root: &Path) -> Result<usize, Vec<String>> {
 fn main() -> ExitCode {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
-        .expect("저장소 루트");
+        .expect("repository root");
     match std::env::args().nth(1).as_deref() {
         Some("deps") => match check_deps(root) {
             Ok(n) => {
-                println!("deps: {n}개 크레이트 의존 방향 통과");
+                println!("deps: dependency direction ok for {n} crates");
                 ExitCode::SUCCESS
             }
             Err(errs) => {
@@ -94,7 +94,7 @@ fn main() -> ExitCode {
             }
         },
         _ => {
-            eprintln!("사용법: cargo xtask deps");
+            eprintln!("usage: cargo xtask deps");
             ExitCode::FAILURE
         }
     }

@@ -1,1 +1,1 @@
-//! 노드 등록 · 보고 · 실행 루프 · 로컬 목록.
+//! Node registration, status reporting, run loop and static component list.

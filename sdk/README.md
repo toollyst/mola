@@ -1,1 +1,1 @@
-`api/resources`에서 생성하는 SDK. Python · TypeScript 먼저.
+SDKs generated from `api/resources`. Python and TypeScript first.

@@ -1,1 +1,1 @@
-//! Provider 파츠의 OpenAI 형식 구현.
+//! OpenAI-format implementation of the Provider part.

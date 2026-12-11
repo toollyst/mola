@@ -1,6 +1,6 @@
 [package]
 name = "mola-parts"
-description = "파츠 계약(trait), 선택 기능 선언, 계약 버전."
+description = "Part contracts (traits), optional capability declarations and contract versions."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,1 +1,1 @@
-층마다 기본 파츠 조합으로 끝에서 끝 테스트. GPU가 필요 없는 것만 CI에서 돈다.
+End-to-end tests per layer with the default parts. Only tests that need no GPU run in CI.

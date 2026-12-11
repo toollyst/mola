@@ -1,6 +1,6 @@
 [package]
 name = "mola-store-postgres"
-description = "ResourceStore · Lease 파츠의 Postgres 구현."
+description = "Postgres implementation of the ResourceStore and Lease parts."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

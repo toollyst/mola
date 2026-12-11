@@ -1,6 +1,6 @@
 [package]
 name = "mola-types"
-description = "리소스 타입. api/resources 스키마에서 생성한다."
+description = "Resource types, generated from the schemas in api/resources."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

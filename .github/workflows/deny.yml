@@ -1,6 +1,6 @@
 name: deny
 
-# 의존이 바뀔 때와 매주 한 번만 (보안 권고는 코드가 안 바뀌어도 새로 나옴)
+# Only when dependencies change, plus weekly (new advisories appear without code changes)
 on:
   pull_request:
     paths: ['**/Cargo.toml', 'Cargo.lock', 'deny.toml']

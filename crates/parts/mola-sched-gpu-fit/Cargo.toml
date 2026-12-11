@@ -1,6 +1,6 @@
 [package]
 name = "mola-sched-gpu-fit"
-description = "스케줄러 파츠: GPU 조각 맞춤(거르기 · 점수)."
+description = "Scheduler part: GPU slice fit (filter and score)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

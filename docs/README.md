@@ -1,1 +1,1 @@
-공개 문서: 구조, 계약, 파츠 만드는 법.
+Public documentation: architecture, contracts, how to build a part.

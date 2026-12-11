@@ -1,12 +1,12 @@
-## 무엇을
+## What
 
-## 계약 변경
+## Contract changes
 
-- [ ] 없음
-- [ ] 있음 → 계약 버전을 올렸고, 한 버전 전 계약도 받는다
+- [ ] None
+- [ ] Yes: the contract version is bumped and the previous version is still accepted
 
-## 확인
+## Checks
 
-- [ ] `cargo test --workspace`
+- [ ] `cargo nextest run --workspace`
 - [ ] `cargo xtask deps`
-- [ ] 커밋에 `Signed-off-by`
+- [ ] Every commit has `Signed-off-by`

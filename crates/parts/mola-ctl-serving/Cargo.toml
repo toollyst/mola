@@ -1,6 +1,6 @@
 [package]
 name = "mola-ctl-serving"
-description = "컨트롤러 파츠: 서빙(Deployment → 복제본)."
+description = "Controller part: serving (Deployment to replicas)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

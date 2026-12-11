@@ -1,6 +1,6 @@
 [package]
 name = "mola-runtime-cri"
-description = "Runtime 파츠의 CRI(containerd) 구현."
+description = "CRI (containerd) implementation of the Runtime part."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

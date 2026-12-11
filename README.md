@@ -1,34 +1,34 @@
 # mola
 
-온프렘에 설치하는 AI 플랫폼. 서버와 서버 사이 네트워크만 있으면 나머지(배치 · 실행 · 재기동 · 요청 경로)를 맡는다.
-k8s처럼 노드를 붙이면 모델 서빙 · 학습을 띄우고, k8s에 없는 요청 경로(API 키 · RPM/TPM 한도 · 토큰 세기 · 추적 · 사용량)는 여러 개 뜨는 디스패처가 맡는다.
+An AI platform you install on premises. Give it servers and the network between them; it handles the rest: placement, execution, restarts and the request path.
+Like Kubernetes, you attach nodes and it runs model serving and training on them. On top of that, a horizontally scaled dispatcher handles the request path Kubernetes does not have: API keys, RPM/TPM limits, token counting, tracing and usage.
 
-## 저장소 구조
+## Repository layout
 
-| 경로 | 내용 | 의존할 수 있는 것 |
+| Path | Contents | May depend on |
 |---|---|---|
-| `api/` | 계약 원본. 리소스 스키마(`resources/`), 외부 파츠 gRPC(`proto/`) | — |
-| `crates/contracts/` | 계약 크레이트. 리소스 타입, 파츠 trait, 적합성 테스트, 가짜 구현 | contracts |
-| `crates/core/` | 코어. API 서버, 스케줄러, 컨트롤러, 디스패처, 노드 에이전트, 수집기, 서빙 | contracts, core |
-| `crates/parts/` | 파츠 구현. 파츠마다 담당이 따로 있다 | contracts |
-| `bins/` | 바이너리 7개. 코어와 기본 파츠를 조립만 한다 | 아무거나 |
-| `plugins/` | 공식 외부 파츠(gRPC, 언어 무관) | `api/proto` |
-| `sdk/` | `api/resources`에서 생성하는 SDK | — |
-| `dev/` | 기여자용 로컬 실행 | — |
-| `tests/e2e/` | 기본 파츠 조합으로 끝에서 끝 테스트 | — |
-| `xtask/` | 저장소 작업(`cargo xtask deps` 등) | — |
+| `api/` | Contract sources: resource schemas (`resources/`), gRPC for external parts (`proto/`) | — |
+| `crates/contracts/` | Contract crates: resource types, part traits, conformance tests, fakes | contracts |
+| `crates/core/` | The core: API server, scheduler, controllers, dispatcher, node agent, collector, serving | contracts, core |
+| `crates/parts/` | Part implementations, each with its own owner | contracts |
+| `bins/` | The seven binaries. They only assemble the core and default parts | anything |
+| `plugins/` | Official external parts (gRPC, any language) | `api/proto` |
+| `sdk/` | SDKs generated from `api/resources` | — |
+| `dev/` | Local setup for contributors | — |
+| `tests/e2e/` | End-to-end tests with the default parts | — |
+| `xtask/` | Repository tasks (`cargo xtask deps`, ...) | — |
 
-설치(패키지, 폐쇄망 반입, 클라우드 설치)는 이 저장소에 두지 않고 별도 저장소에서 만든다.
+Installation (packages, air-gapped bundles, cloud setup) lives in a separate repository, not here.
 
-## 개발
+## Development
 
 ```sh
 cargo build
-cargo test
-cargo xtask deps      # 의존 방향 검사
-cargo deny check      # 라이선스 · 보안 권고
+cargo nextest run          # or cargo test
+cargo xtask deps           # dependency direction check
+cargo deny check           # licenses and security advisories
 ```
 
-## 라이선스
+## License
 
-Apache-2.0. 기여는 DCO(커밋에 `Signed-off-by`)로 받는다. [CONTRIBUTING.md](CONTRIBUTING.md) 참고.
+Apache-2.0. Contributions are accepted under the DCO (`Signed-off-by` on every commit). See [CONTRIBUTING.md](CONTRIBUTING.md).

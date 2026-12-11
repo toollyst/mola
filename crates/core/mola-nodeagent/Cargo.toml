@@ -1,6 +1,6 @@
 [package]
 name = "mola-nodeagent"
-description = "노드 등록 · 보고 · 실행 루프 · 로컬 목록."
+description = "Node registration, status reporting, run loop and static component list."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,1 +1,1 @@
-//! 스케줄링 주기(대기열 → 거르기 → 점수 → 예약 → 기록).
+//! Scheduling cycle: queue, filter, score, reserve, bind.

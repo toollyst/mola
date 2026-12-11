@@ -1,6 +1,6 @@
 [package]
 name = "mola-trace-collector-bin"
-description = "trace-collector 바이너리. 코어와 기본 파츠를 조립만 한다."
+description = "The trace-collector binary. It only assembles the core and default parts."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

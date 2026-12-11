@@ -1,1 +1,1 @@
-//! ResourceStore · Lease 파츠의 Postgres 구현.
+//! Postgres implementation of the ResourceStore and Lease parts.

@@ -1,1 +1,1 @@
-//! Engine 파츠의 vLLM 구현.
+//! vLLM implementation of the Engine part.

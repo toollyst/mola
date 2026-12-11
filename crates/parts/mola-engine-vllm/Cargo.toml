@@ -1,6 +1,6 @@
 [package]
 name = "mola-engine-vllm"
-description = "Engine 파츠의 vLLM 구현."
+description = "vLLM implementation of the Engine part."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

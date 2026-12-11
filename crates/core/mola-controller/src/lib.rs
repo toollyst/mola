@@ -1,1 +1,1 @@
-//! 컨트롤러 실행 틀(watch · 작업 대기열 · 재시도 · Lease 리더).
+//! Controller framework: watch, work queue, retries, Lease leader election.

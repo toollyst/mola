@@ -1,1 +1,1 @@
-//! Runtime 파츠의 CRI(containerd) 구현.
+//! CRI (containerd) implementation of the Runtime part.
