@@ -23,6 +23,8 @@ struct State {
     listeners: HashSet<u64>,
     /// Connections that forward nothing more.
     frozen: HashSet<u64>,
+    /// Every connection so far.
+    all: HashSet<u64>,
 }
 
 pub struct Proxy {
@@ -63,12 +65,21 @@ impl Proxy {
         let ids: Vec<u64> = st.listeners.iter().copied().collect();
         st.frozen.extend(ids);
     }
+
+    /// Like [`Proxy::freeze_listeners`], for every connection open now, pooled ones
+    /// included. Connections opened later work.
+    pub fn freeze_all(&self) {
+        let mut st = self.state.lock().unwrap();
+        let ids: Vec<u64> = st.all.iter().copied().collect();
+        st.frozen.extend(ids);
+    }
 }
 
 async fn serve(id: u64, mut client: TcpStream, port: u16, decline_tls: bool, state: Arc<Mutex<State>>) {
     let Ok(server) = TcpStream::connect(("127.0.0.1", port)).await else {
         return;
     };
+    state.lock().unwrap().all.insert(id);
     let (sr, mut sw) = server.into_split();
     let mut first = [0; 8];
     if client.read_exact(&mut first).await.is_err() {

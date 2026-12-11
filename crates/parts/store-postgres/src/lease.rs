@@ -3,7 +3,6 @@
 use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use deadpool_postgres::Object;
 use jiff::Timestamp;
 use mola_parts::{
     ContractVersion, Part,
@@ -24,14 +23,6 @@ impl PgLease {
 
     fn table(&self) -> String {
         format!("\"{}\".leases", self.db.schema)
-    }
-
-    async fn client(&self) -> Result<Object, LeaseError> {
-        self.db
-            .pool
-            .get()
-            .await
-            .map_err(|e| LeaseError::Unavailable(unavailable(e)))
     }
 }
 
@@ -82,11 +73,14 @@ impl Lease for PgLease {
             t = self.table()
         );
         let row = self
-            .client()
-            .await?
-            .query_opt(&sql, &[&name, &holder, &millis(ttl)])
-            .await
-            .map_err(db)?;
+            .db
+            .with_conn(LeaseError::Unavailable, async |client| {
+                client
+                    .query_opt(&sql, &[&name, &holder, &millis(ttl)])
+                    .await
+                    .map_err(db)
+            })
+            .await?;
         Ok(row.map(|r| held(name, holder, r.get(0), r.get(1))))
     }
 
@@ -99,11 +93,14 @@ impl Lease for PgLease {
         );
         let token = i64::try_from(h.token).unwrap_or(i64::MAX);
         let row = self
-            .client()
+            .db
+            .with_conn(LeaseError::Unavailable, async |client| {
+                client
+                    .query_opt(&sql, &[&h.name, &h.holder, &token, &millis(ttl)])
+                    .await
+                    .map_err(db)
+            })
             .await?
-            .query_opt(&sql, &[&h.name, &h.holder, &token, &millis(ttl)])
-            .await
-            .map_err(db)?
             .ok_or(LeaseError::Lost)?;
         Ok(held(&h.name, &h.holder, token, row.get(0)))
     }
@@ -114,11 +111,14 @@ impl Lease for PgLease {
             self.table()
         );
         let token = i64::try_from(h.token).unwrap_or(i64::MAX);
-        self.client()
-            .await?
-            .execute(&sql, &[&h.name, &h.holder, &token])
-            .await
-            .map_err(db)?;
+        self.db
+            .with_conn(LeaseError::Unavailable, async |client| {
+                client
+                    .execute(&sql, &[&h.name, &h.holder, &token])
+                    .await
+                    .map_err(db)
+            })
+            .await?;
         Ok(())
     }
 }

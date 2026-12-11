@@ -206,6 +206,9 @@ async fn connect_store(cfg: &config::Store) -> Result<Arc<dyn ResourceStore>, Fa
             if let Some(n) = cfg.max_connections {
                 pg.max_connections = n;
             }
+            if let Some(ms) = cfg.op_timeout_ms {
+                pg.op_timeout = Duration::from_millis(ms);
+            }
             pg.tls = cfg.tls.as_ref().map(|t| mola_store_postgres::Tls {
                 ca_file: t.ca_file.clone(),
                 cert_file: t.cert_file.clone(),

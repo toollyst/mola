@@ -11,6 +11,11 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
 use serde_json::{Value, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_mola-api-server");
@@ -319,9 +324,12 @@ fn startup_failures_exit_1_before_connecting() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Forwards connections on `port` to `upstream` from now on, on background threads.
-fn forward(port: u16, upstream: String) {
+/// Forwards connections on `port` to `upstream` from now on, on background threads. Setting
+/// the returned flag makes every connection go silent without closing, like a dead network.
+fn forward(port: u16, upstream: String) -> Arc<AtomicBool> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", port)).expect("port taken meanwhile");
+    let silent = Arc::new(AtomicBool::new(false));
+    let flag = silent.clone();
     std::thread::spawn(move || {
         for client in listener.incoming() {
             let Ok(client) = client else { continue };
@@ -332,13 +340,27 @@ fn forward(port: u16, upstream: String) {
                 (client.try_clone().unwrap(), server.try_clone().unwrap()),
                 (server, client),
             ] {
+                let flag = flag.clone();
                 std::thread::spawn(move || {
-                    let _ = std::io::copy(&mut from, &mut to);
+                    let mut buf = [0u8; 16 * 1024];
+                    loop {
+                        let n = match from.read(&mut buf) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => n,
+                        };
+                        while flag.load(Ordering::SeqCst) {
+                            std::thread::sleep(Duration::from_millis(50));
+                        }
+                        if to.write_all(&buf[..n]).is_err() {
+                            break;
+                        }
+                    }
                     let _ = to.shutdown(std::net::Shutdown::Both);
                 });
             }
         }
     });
+    silent
 }
 
 /// A port nothing listens on, for now.
@@ -374,7 +396,14 @@ fn waits_for_postgres_that_starts_later() {
     let late_url = format!("{head}@127.0.0.1:{port}/{path}");
     let dir = scratch("late");
     let schema = schema_name() + "l";
-    let server = Server::start(&write_config(&dir, &late_url, &schema));
+    let config = write_config(&dir, &late_url, &schema);
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        text.replace("[store]\n", "[store]\nop_timeout_ms = 500\n"),
+    )
+    .unwrap();
+    let server = Server::start(&config);
 
     let first = server.log("startup step failed; retrying", Duration::from_secs(30));
     assert_eq!(first["step"], "connect to the store");
@@ -384,10 +413,30 @@ fn waits_for_postgres_that_starts_later() {
     assert_eq!(second["attempt"], 2);
     assert_eq!(second["retry_in_ms"], 2000);
 
-    forward(port, upstream.replace("localhost", "127.0.0.1"));
+    let silent = forward(port, upstream.replace("localhost", "127.0.0.1"));
     let listening = server.log("listening", Duration::from_secs(15));
     let addr: SocketAddr = listening["addr"].as_str().unwrap().parse().unwrap();
     assert_eq!(http(addr, "GET", "/readyz", None, None).0, 200);
+    let (status, body) = http(addr, "GET", "/apis/core/v1/namespaces/default", Some(TOKEN), None);
+    assert_eq!(status, 200, "{body}");
+
+    // The database goes silent: requests fail within op_timeout_ms instead of hanging.
+    silent.store(true, Ordering::SeqCst);
+    let started = Instant::now();
+    let (status, body) = http(addr, "GET", "/apis/core/v1/namespaces/default", Some(TOKEN), None);
+    assert_eq!(status, 503, "{body}");
+    assert!(
+        body.contains("Unavailable") && body.contains("within 500ms"),
+        "{body}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(http(addr, "GET", "/readyz", None, None).0, 503);
+    // Back again: the server recovers without a restart.
+    silent.store(false, Ordering::SeqCst);
     let (status, body) = http(addr, "GET", "/apis/core/v1/namespaces/default", Some(TOKEN), None);
     assert_eq!(status, 200, "{body}");
 

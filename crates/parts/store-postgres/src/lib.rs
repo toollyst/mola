@@ -27,6 +27,14 @@
 //! read again when they change, without a restart: new connections use the new files, and
 //! [`Config::max_lifetime`] bounds how long older connections keep the old ones.
 //!
+//! ## Network failures
+//!
+//! Every operation, waiting for a pooled connection included, is limited to
+//! [`Config::op_timeout`]; past it the caller gets `Unavailable`, and the connection it was
+//! using is closed rather than reused, since a path that went silent stays silent. TCP
+//! keepalive and, on Linux, `tcp_user_timeout` find dead connections that sit idle in the
+//! pool. Values given in the URL (`connect_timeout`, `keepalives*`, `tcp_user_timeout`) win.
+//!
 //! `sslmode` in the URL may be left out. If it is there, `require` needs `tls` set and
 //! `disable` needs it unset; other `ssl*` options from libpq are not read.
 
@@ -37,7 +45,7 @@ mod tls;
 
 use std::{str::FromStr, sync::Arc, time::Duration};
 
-use deadpool_postgres::{Hook, HookError, Manager, ManagerConfig, Pool, RecyclingMethod};
+use deadpool_postgres::{Hook, HookError, Manager, ManagerConfig, Object, Pool, RecyclingMethod};
 use tokio_postgres::config::SslMode;
 
 pub use lease::PgLease;
@@ -66,6 +74,9 @@ pub struct Config {
     /// does not answer within this time is replaced, so a connection a network device
     /// dropped without notice does not leave watchers waiting for the poll.
     pub listen_check: Duration,
+    /// Limit for one operation, waiting for a pooled connection included. Past it the
+    /// operation fails with `Unavailable` and its connection is closed.
+    pub op_timeout: Duration,
 }
 
 impl Config {
@@ -79,6 +90,7 @@ impl Config {
             tls: None,
             max_lifetime: Duration::from_secs(30 * 60),
             listen_check: Duration::from_secs(5),
+            op_timeout: Duration::from_secs(10),
         }
     }
 }
@@ -95,6 +107,102 @@ pub(crate) struct Inner {
     pub(crate) history: i64,
     pub(crate) poll_interval: Duration,
     pub(crate) listener: listen::Listener,
+    pub(crate) op_timeout: Duration,
+}
+
+impl Inner {
+    /// Runs `f` with a pooled connection, within `op_timeout`. A connection whose operation
+    /// did not finish is closed instead of going back to the pool.
+    pub(crate) async fn with_conn<T, E>(
+        &self,
+        unavailable: impl FnOnce(String) -> E,
+        f: impl AsyncFnOnce(&mut Object) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let op = async {
+            let obj = match self.pool.get().await {
+                Ok(obj) => obj,
+                Err(e) => return Err(Err(crate::unavailable(e))),
+            };
+            let mut conn = Unfinished(Some(obj));
+            let result = f(conn.0.as_mut().expect("set above")).await;
+            // Finished, successfully or not: the connection is in a known state.
+            drop(conn.0.take());
+            result.map_err(Ok)
+        };
+        match tokio::time::timeout(self.op_timeout, op).await {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(Ok(e))) => Err(e),
+            Ok(Err(Err(message))) => Err(unavailable(message)),
+            Err(_) => Err(unavailable(format!(
+                "no answer from the database within {:?}",
+                self.op_timeout
+            ))),
+        }
+    }
+}
+
+/// A pooled connection whose operation has not finished. Dropped like this, it is closed.
+struct Unfinished(Option<Object>);
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        if let Some(obj) = self.0.take() {
+            drop(Object::take(obj));
+        }
+    }
+}
+
+/// The driver settings: the URL, with sslmode decided by `tls`, an application name, and the
+/// TCP settings from [`tune`].
+fn pg_config(cfg: &Config) -> Result<tokio_postgres::Config, ConnectError> {
+    let mut pg = tokio_postgres::Config::from_str(&cfg.url)
+        .map_err(|e| ConnectError::config(format!("url: {}", unavailable(e))))?;
+    // tokio-postgres reads a missing sslmode as `prefer`, which falls back to plain text.
+    // Only `tls` decides; an explicit sslmode in the URL must agree with it.
+    match (pg.get_ssl_mode(), cfg.tls.is_some()) {
+        (SslMode::Require, false) => {
+            return Err(ConnectError::config(
+                "the URL has sslmode=require but Config::tls is not set",
+            ));
+        }
+        (SslMode::Disable, true) => {
+            return Err(ConnectError::config(
+                "the URL has sslmode=disable but Config::tls is set",
+            ));
+        }
+        _ => {}
+    }
+    pg.ssl_mode(if cfg.tls.is_some() {
+        SslMode::Require
+    } else {
+        SslMode::Disable
+    });
+    if pg.get_application_name().is_none() {
+        pg.application_name("mola");
+    }
+    tune(&mut pg);
+    Ok(pg)
+}
+
+/// TCP settings for finding dead connections, unless the URL sets them.
+fn tune(pg: &mut tokio_postgres::Config) {
+    if pg.get_connect_timeout().is_none() {
+        pg.connect_timeout(Duration::from_secs(10));
+    }
+    // tokio-postgres starts probing after 2 hours of quiet by default.
+    if pg.get_keepalives_idle() == Duration::from_secs(2 * 60 * 60) {
+        pg.keepalives_idle(Duration::from_secs(30));
+    }
+    if pg.get_keepalives_interval().is_none() {
+        pg.keepalives_interval(Duration::from_secs(10));
+    }
+    if pg.get_keepalives_retries().is_none() {
+        pg.keepalives_retries(3);
+    }
+    // Linux only: drop a connection whose sent data goes unacknowledged this long.
+    if pg.get_tcp_user_timeout().is_none() {
+        pg.tcp_user_timeout(Duration::from_secs(30));
+    }
 }
 
 /// Why `connect` failed.
@@ -153,31 +261,7 @@ impl Postgres {
                 cfg.schema
             )));
         }
-        let mut pg = tokio_postgres::Config::from_str(&cfg.url)
-            .map_err(|e| ConnectError::config(format!("url: {}", unavailable(e))))?;
-        // tokio-postgres reads a missing sslmode as `prefer`, which falls back to plain text.
-        // Only `tls` decides; an explicit sslmode in the URL must agree with it.
-        match (pg.get_ssl_mode(), cfg.tls.is_some()) {
-            (SslMode::Require, false) => {
-                return Err(ConnectError::config(
-                    "the URL has sslmode=require but Config::tls is not set",
-                ));
-            }
-            (SslMode::Disable, true) => {
-                return Err(ConnectError::config(
-                    "the URL has sslmode=disable but Config::tls is set",
-                ));
-            }
-            _ => {}
-        }
-        pg.ssl_mode(if cfg.tls.is_some() {
-            SslMode::Require
-        } else {
-            SslMode::Disable
-        });
-        if pg.get_application_name().is_none() {
-            pg.application_name("mola");
-        }
+        let pg = pg_config(&cfg)?;
         let connector =
             tls::Connector::new(cfg.tls.clone()).map_err(|e| ConnectError::config(format!("tls: {e}")))?;
 
@@ -218,6 +302,7 @@ impl Postgres {
                 poll_interval: cfg.poll_interval,
                 listener: listen::Listener::new(pg, connector, channel, cfg.listen_check),
                 schema: cfg.schema,
+                op_timeout: cfg.op_timeout,
             }),
         })
     }
@@ -309,6 +394,42 @@ mod tests {
         let mut cfg = Config::new(url);
         cfg.tls = tls;
         Postgres::connect(cfg).await.err().expect("must fail").to_string()
+    }
+
+    #[test]
+    fn connections_use_the_tcp_settings() {
+        let pg = super::pg_config(&Config::new(NOWHERE)).unwrap();
+        assert_eq!(pg.get_keepalives_idle(), std::time::Duration::from_secs(30));
+        assert_eq!(
+            pg.get_tcp_user_timeout(),
+            Some(&std::time::Duration::from_secs(30))
+        );
+        assert_eq!(pg.get_application_name(), Some("mola"));
+    }
+
+    #[test]
+    fn tcp_settings_find_dead_connections_unless_the_url_says_otherwise() {
+        use std::time::Duration;
+        let secs = Duration::from_secs;
+        let mut pg: tokio_postgres::Config = "postgres://u@h/db".parse().unwrap();
+        super::tune(&mut pg);
+        assert_eq!(pg.get_connect_timeout(), Some(&secs(10)));
+        assert!(pg.get_keepalives());
+        assert_eq!(pg.get_keepalives_idle(), secs(30));
+        assert_eq!(pg.get_keepalives_interval(), Some(secs(10)));
+        assert_eq!(pg.get_keepalives_retries(), Some(3));
+        assert_eq!(pg.get_tcp_user_timeout(), Some(&secs(30)));
+
+        let mut pg: tokio_postgres::Config = "postgres://u@h/db?connect_timeout=3&keepalives_idle=7\
+             &keepalives_interval=2&keepalives_retries=9&tcp_user_timeout=4000"
+            .parse()
+            .unwrap();
+        super::tune(&mut pg);
+        assert_eq!(pg.get_connect_timeout(), Some(&secs(3)));
+        assert_eq!(pg.get_keepalives_idle(), secs(7));
+        assert_eq!(pg.get_keepalives_interval(), Some(secs(2)));
+        assert_eq!(pg.get_keepalives_retries(), Some(9));
+        assert_eq!(pg.get_tcp_user_timeout(), Some(&secs(4)));
     }
 
     #[tokio::test]

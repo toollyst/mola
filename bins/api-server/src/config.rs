@@ -14,6 +14,7 @@
 //! url = "postgres://mola:secret@db.internal/mola"
 //! schema = "mola"                  # optional
 //! max_connections = 16             # optional
+//! op_timeout_ms = 10000            # optional: limit per store operation
 //!
 //! [store.tls]                      # leave out to connect without TLS
 //! ca_file = "/etc/mola/db/ca.crt"  # optional: system roots otherwise
@@ -65,6 +66,7 @@ pub struct Store {
     pub url: String,
     pub schema: Option<String>,
     pub max_connections: Option<usize>,
+    pub op_timeout_ms: Option<u64>,
     pub tls: Option<StoreTls>,
 }
 
@@ -138,6 +140,9 @@ impl Config {
     pub fn parse(text: &str) -> Result<Self, String> {
         let config: Self = toml::from_str(text).map_err(|e| e.to_string())?;
         check_level(&config.log.level).map_err(|e| format!("log.level {:?}: {e}", config.log.level))?;
+        if config.store.op_timeout_ms == Some(0) {
+            return Err("store.op_timeout_ms must be greater than 0".into());
+        }
         Ok(config)
     }
 
@@ -199,6 +204,7 @@ mod tests {
             url = "postgres://localhost/mola"
             schema = "prod"
             max_connections = 4
+            op_timeout_ms = 2500
             [store.tls]
             ca_file = "db/ca.crt"
             [log]
@@ -210,6 +216,7 @@ mod tests {
         assert_eq!(c.listen.port(), 7443);
         assert_eq!(c.store.schema.as_deref(), Some("prod"));
         assert_eq!(c.store.max_connections, Some(4));
+        assert_eq!(c.store.op_timeout_ms, Some(2500));
         assert_eq!(c.log.format, LogFormat::Json);
 
         let mut c = c;
@@ -245,6 +252,8 @@ mod tests {
             let good = format!("{MINIMAL}\n[log]\nlevel = {level:?}");
             assert!(Config::parse(&good).is_ok(), "{level:?}");
         }
+        let no_time = MINIMAL.replace("[store]", "[store]\nop_timeout_ms = 0");
+        assert!(Config::parse(&no_time).unwrap_err().contains("op_timeout_ms"));
         let half_tls = format!("[tls]\ncert_file = \"a\"\n{MINIMAL}");
         assert!(Config::parse(&half_tls).unwrap_err().contains("key_file"));
     }

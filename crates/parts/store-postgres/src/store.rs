@@ -3,7 +3,7 @@
 use std::{collections::VecDeque, sync::Arc};
 
 use async_trait::async_trait;
-use deadpool_postgres::{Object, Transaction};
+use deadpool_postgres::Transaction;
 use futures::{StreamExt, stream};
 use jiff::Timestamp;
 use mola_parts::{
@@ -33,14 +33,6 @@ impl PgStore {
 
     fn t(&self, table: &str) -> String {
         format!("\"{}\".{table}", self.db.schema)
-    }
-
-    async fn client(&self) -> Result<Object, StoreError> {
-        self.db
-            .pool
-            .get()
-            .await
-            .map_err(|e| StoreError::Unavailable(unavailable(e)))
     }
 
     /// Takes the next revision. Locks the counter row until commit, which orders all writes.
@@ -161,15 +153,16 @@ impl ResourceStore for PgStore {
     async fn create(&self, mut obj: Value) -> Result<Value, StoreError> {
         let key = ResKey::of(&obj)?;
         meta_mut(&mut obj)?;
-        let mut client = self.client().await?;
-        let tx = client.transaction().await.map_err(db)?;
-        let (rev, uid, now) = self.next_revision(&tx).await?;
-        let meta = meta_mut(&mut obj)?;
-        meta.insert("uid".into(), json!(uid));
-        meta.insert("createdAt".into(), json!(now));
-        meta.insert("revision".into(), json!(rev.to_string()));
-        meta.insert("generation".into(), json!(1));
-        let inserted = tx
+        self.db
+            .with_conn(StoreError::Unavailable, async move |client| {
+                let tx = client.transaction().await.map_err(db)?;
+                let (rev, uid, now) = self.next_revision(&tx).await?;
+                let meta = meta_mut(&mut obj)?;
+                meta.insert("uid".into(), json!(uid));
+                meta.insert("createdAt".into(), json!(now));
+                meta.insert("revision".into(), json!(rev.to_string()));
+                meta.insert("generation".into(), json!(1));
+                let inserted = tx
             .execute(
                 &format!(
                     "INSERT INTO {} (kind, namespace, name, revision, object) VALUES ($1, $2, $3, $4, $5) \
@@ -180,81 +173,90 @@ impl ResourceStore for PgStore {
             )
             .await
             .map_err(db)?;
-        if inserted == 0 {
-            return Err(StoreError::AlreadyExists(key));
-        }
-        self.log(&tx, rev, &key, ChangeKind::Added, &obj).await?;
-        tx.commit().await.map_err(db)?;
-        Ok(obj)
+                if inserted == 0 {
+                    return Err(StoreError::AlreadyExists(key));
+                }
+                self.log(&tx, rev, &key, ChangeKind::Added, &obj).await?;
+                tx.commit().await.map_err(db)?;
+                Ok(obj)
+            })
+            .await
     }
 
     async fn get(&self, key: &ResKey) -> Result<Option<Value>, StoreError> {
-        let client = self.client().await?;
-        let row = client
-            .query_opt(
-                &format!(
-                    "SELECT object FROM {} WHERE kind = $1 AND namespace = $2 AND name = $3",
-                    self.t("resources")
-                ),
-                &[&key.kind, &ns(key), &key.name],
-            )
+        self.db
+            .with_conn(StoreError::Unavailable, async move |client| {
+                let row = client
+                    .query_opt(
+                        &format!(
+                            "SELECT object FROM {} WHERE kind = $1 AND namespace = $2 AND name = $3",
+                            self.t("resources")
+                        ),
+                        &[&key.kind, &ns(key), &key.name],
+                    )
+                    .await
+                    .map_err(db)?;
+                Ok(row.map(|r| r.get(0)))
+            })
             .await
-            .map_err(db)?;
-        Ok(row.map(|r| r.get(0)))
     }
 
     async fn list(&self, q: &Query) -> Result<Listed, StoreError> {
-        let mut client = self.client().await?;
-        // One snapshot for both reads, so the revision matches the items.
-        let tx = client
-            .build_transaction()
-            .isolation_level(IsolationLevel::RepeatableRead)
-            .read_only(true)
-            .start()
-            .await
-            .map_err(db)?;
-        let rev: i64 = tx
-            .query_one(&format!("SELECT value FROM {}", self.t("revision")), &[])
-            .await
-            .map_err(db)?
-            .get(0);
-        let rows = tx
-            .query(
-                &format!(
-                    "SELECT object FROM {} WHERE kind = $1 AND ($2::text IS NULL OR namespace = $2) \
+        self.db
+            .with_conn(StoreError::Unavailable, async move |client| {
+                // One snapshot for both reads, so the revision matches the items.
+                let tx = client
+                    .build_transaction()
+                    .isolation_level(IsolationLevel::RepeatableRead)
+                    .read_only(true)
+                    .start()
+                    .await
+                    .map_err(db)?;
+                let rev: i64 = tx
+                    .query_one(&format!("SELECT value FROM {}", self.t("revision")), &[])
+                    .await
+                    .map_err(db)?
+                    .get(0);
+                let rows = tx
+                    .query(
+                        &format!(
+                            "SELECT object FROM {} WHERE kind = $1 AND ($2::text IS NULL OR namespace = $2) \
                      ORDER BY namespace, name",
-                    self.t("resources")
-                ),
-                &[&q.kind, &q.namespace],
-            )
+                            self.t("resources")
+                        ),
+                        &[&q.kind, &q.namespace],
+                    )
+                    .await
+                    .map_err(db)?;
+                tx.commit().await.map_err(db)?;
+                Ok(Listed {
+                    items: rows.iter().map(|r| r.get(0)).collect(),
+                    revision: rev_u(rev),
+                })
+            })
             .await
-            .map_err(db)?;
-        tx.commit().await.map_err(db)?;
-        Ok(Listed {
-            items: rows.iter().map(|r| r.get(0)).collect(),
-            revision: rev_u(rev),
-        })
     }
 
     async fn update(&self, mut obj: Value, expect: Option<Revision>) -> Result<Value, StoreError> {
         let key = ResKey::of(&obj)?;
         meta_mut(&mut obj)?;
-        let mut client = self.client().await?;
-        let tx = client.transaction().await.map_err(db)?;
-        let (rev, _, _) = self.next_revision(&tx).await?;
-        let (cur_rev, current) = self.current(&tx, &key).await?;
-        check_expect(&key, cur_rev, expect)?;
-        let old = &current["metadata"];
-        let mut generation = old["generation"].as_u64().unwrap_or(1);
-        if current.get("spec") != obj.get("spec") {
-            generation += 1;
-        }
-        let meta = meta_mut(&mut obj)?;
-        meta.insert("uid".into(), old["uid"].clone());
-        meta.insert("createdAt".into(), old["createdAt"].clone());
-        meta.insert("revision".into(), json!(rev.to_string()));
-        meta.insert("generation".into(), json!(generation));
-        tx.execute(
+        self.db
+            .with_conn(StoreError::Unavailable, async move |client| {
+                let tx = client.transaction().await.map_err(db)?;
+                let (rev, _, _) = self.next_revision(&tx).await?;
+                let (cur_rev, current) = self.current(&tx, &key).await?;
+                check_expect(&key, cur_rev, expect)?;
+                let old = &current["metadata"];
+                let mut generation = old["generation"].as_u64().unwrap_or(1);
+                if current.get("spec") != obj.get("spec") {
+                    generation += 1;
+                }
+                let meta = meta_mut(&mut obj)?;
+                meta.insert("uid".into(), old["uid"].clone());
+                meta.insert("createdAt".into(), old["createdAt"].clone());
+                meta.insert("revision".into(), json!(rev.to_string()));
+                meta.insert("generation".into(), json!(generation));
+                tx.execute(
             &format!(
                 "UPDATE {} SET revision = $4, object = $5 WHERE kind = $1 AND namespace = $2 AND name = $3",
                 self.t("resources")
@@ -263,29 +265,34 @@ impl ResourceStore for PgStore {
         )
         .await
         .map_err(db)?;
-        self.log(&tx, rev, &key, ChangeKind::Modified, &obj).await?;
-        tx.commit().await.map_err(db)?;
-        Ok(obj)
+                self.log(&tx, rev, &key, ChangeKind::Modified, &obj).await?;
+                tx.commit().await.map_err(db)?;
+                Ok(obj)
+            })
+            .await
     }
 
     async fn delete(&self, key: &ResKey, expect: Option<Revision>) -> Result<Value, StoreError> {
-        let mut client = self.client().await?;
-        let tx = client.transaction().await.map_err(db)?;
-        let (rev, _, _) = self.next_revision(&tx).await?;
-        let (cur_rev, current) = self.current(&tx, key).await?;
-        check_expect(key, cur_rev, expect)?;
-        tx.execute(
-            &format!(
-                "DELETE FROM {} WHERE kind = $1 AND namespace = $2 AND name = $3",
-                self.t("resources")
-            ),
-            &[&key.kind, &ns(key), &key.name],
-        )
-        .await
-        .map_err(db)?;
-        self.log(&tx, rev, key, ChangeKind::Deleted, &current).await?;
-        tx.commit().await.map_err(db)?;
-        Ok(current)
+        self.db
+            .with_conn(StoreError::Unavailable, async move |client| {
+                let tx = client.transaction().await.map_err(db)?;
+                let (rev, _, _) = self.next_revision(&tx).await?;
+                let (cur_rev, current) = self.current(&tx, key).await?;
+                check_expect(key, cur_rev, expect)?;
+                tx.execute(
+                    &format!(
+                        "DELETE FROM {} WHERE kind = $1 AND namespace = $2 AND name = $3",
+                        self.t("resources")
+                    ),
+                    &[&key.kind, &ns(key), &key.name],
+                )
+                .await
+                .map_err(db)?;
+                self.log(&tx, rev, key, ChangeKind::Deleted, &current).await?;
+                tx.commit().await.map_err(db)?;
+                Ok(current)
+            })
+            .await
     }
 
     async fn watch(&self, q: &Query, from: Revision) -> Result<ChangeStream, StoreError> {
@@ -331,43 +338,47 @@ struct Watcher {
 impl Watcher {
     /// Reads changes after `last` into `buf`. `Expired` if history after `last` is gone.
     async fn fill(&mut self) -> Result<(), StoreError> {
-        let client = self.store.client().await?;
-        let rows = client
-            .query(
-                &format!(
-                    "SELECT revision, change, kind = $2 AND ($3::text IS NULL OR namespace = $3), \
+        let inner = self.store.db.clone();
+        inner
+            .with_conn(StoreError::Unavailable, async |client| {
+                let rows = client
+                    .query(
+                        &format!(
+                            "SELECT revision, change, kind = $2 AND ($3::text IS NULL OR namespace = $3), \
                      CASE WHEN kind = $2 AND ($3::text IS NULL OR namespace = $3) THEN object END \
                      FROM {} WHERE revision > $1 ORDER BY revision LIMIT $4",
-                    self.store.t("changes")
-                ),
-                &[&self.last, &self.q.kind, &self.q.namespace, &BATCH],
-            )
+                            self.store.t("changes")
+                        ),
+                        &[&self.last, &self.q.kind, &self.q.namespace, &BATCH],
+                    )
+                    .await
+                    .map_err(db)?;
+                // Revisions have no gaps, so a jump means the rows in between were trimmed. With no
+                // rows there is nothing to check yet: the newest change is always kept, so a change
+                // after `last` shows up in a later read, and a trimmed gap with it.
+                if rows.first().is_some_and(|r| r.get::<_, i64>(0) != self.last + 1) {
+                    return Err(StoreError::Expired {
+                        requested: rev_u(self.last),
+                    });
+                }
+                for row in rows {
+                    let rev: i64 = row.get(0);
+                    self.last = rev;
+                    if row.get::<_, bool>(2) {
+                        let kind = match row.get::<_, i16>(1) {
+                            0 => ChangeKind::Added,
+                            1 => ChangeKind::Modified,
+                            _ => ChangeKind::Deleted,
+                        };
+                        self.buf.push_back(Change {
+                            kind,
+                            object: row.get(3),
+                            revision: rev_u(rev),
+                        });
+                    }
+                }
+                Ok(())
+            })
             .await
-            .map_err(db)?;
-        // Revisions have no gaps, so a jump means the rows in between were trimmed. With no
-        // rows there is nothing to check yet: the newest change is always kept, so a change
-        // after `last` shows up in a later read, and a trimmed gap with it.
-        if rows.first().is_some_and(|r| r.get::<_, i64>(0) != self.last + 1) {
-            return Err(StoreError::Expired {
-                requested: rev_u(self.last),
-            });
-        }
-        for row in rows {
-            let rev: i64 = row.get(0);
-            self.last = rev;
-            if row.get::<_, bool>(2) {
-                let kind = match row.get::<_, i16>(1) {
-                    0 => ChangeKind::Added,
-                    1 => ChangeKind::Modified,
-                    _ => ChangeKind::Deleted,
-                };
-                self.buf.push_back(Change {
-                    kind,
-                    object: row.get(3),
-                    revision: rev_u(rev),
-                });
-            }
-        }
-        Ok(())
     }
 }
