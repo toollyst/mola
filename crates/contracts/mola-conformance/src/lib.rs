@@ -4,13 +4,15 @@
 //! its own `#[tokio::test]`, so the crate needs `tokio` (`macros`, `rt`) as a dev-dependency:
 //!
 //! ```ignore
-//! mola_conformance::resource_store_tests!(|| std::sync::Arc::new(MyStore::new()));
-//! mola_conformance::resource_store_tests!(|| Arc::new(MyStore::new()), history = 16);
-//! mola_conformance::lease_tests!(|| std::sync::Arc::new(MyLease::new()));
+//! mola_conformance::resource_store_tests!(async || Some(Arc::new(MyStore::new())));
+//! mola_conformance::resource_store_tests!(async || Some(Arc::new(MyStore::new())), history = 16);
+//! mola_conformance::lease_tests!(async || Some(Arc::new(MyLease::new())));
 //! ```
 //!
-//! The expression is called once per case. `history = n` adds the case for stores that keep
-//! at most `n` changes; give it a store of its own, since it pushes out other cases' history.
+//! The async closure runs once per case and returns the implementation to test, or `None`
+//! to skip the case (for example when no database is configured). `history = n` adds the case
+//! for stores that keep at most `n` changes; give it a store of its own, since it pushes out
+//! other cases' history.
 
 pub mod lease;
 pub mod store;
@@ -38,7 +40,10 @@ macro_rules! __cases {
         $(
             #[tokio::test]
             async fn $case() {
-                $crate::$module::$case(($make)()).await;
+                match ($make)().await {
+                    Some(it) => $crate::$module::$case(it).await,
+                    None => eprintln!("skipped: backend not configured"),
+                }
             }
         )*
     };
@@ -69,7 +74,10 @@ macro_rules! resource_store_tests {
             $(
                 #[tokio::test]
                 async fn watch_from_compacted_revision_is_expired() {
-                    $crate::store::watch_from_compacted_revision_is_expired(($make)(), $history).await;
+                    match ($make)().await {
+                        Some(it) => $crate::store::watch_from_compacted_revision_is_expired(it, $history).await,
+                        None => eprintln!("skipped: backend not configured"),
+                    }
                 }
             )?
         }

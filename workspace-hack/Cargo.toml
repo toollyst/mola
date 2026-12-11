@@ -16,8 +16,12 @@ publish = false
 
 ### BEGIN HAKARI SECTION
 [dependencies]
+futures-channel = { version = "0.3", features = ["sink"] }
+futures-core = { version = "0.3" }
+futures-sink = { version = "0.3" }
 memchr = { version = "2" }
-tokio = { version = "1", default-features = false, features = ["macros", "rt", "sync", "time"] }
+serde_core = { version = "1", features = ["alloc"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 
 [build-dependencies]
 proc-macro2 = { version = "1" }

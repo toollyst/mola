@@ -8,9 +8,20 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+async-trait.workspace = true
+deadpool-postgres.workspace = true
+futures.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "sync", "time", "rt"] }
+tokio-postgres.workspace = true
 mola-types = { workspace = true }
 mola-parts = { workspace = true }
 mola-workspace-hack = { version = "0.1", path = "../../../workspace-hack" }
+
+[dev-dependencies]
+mola-conformance = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
 
 [lints]
 workspace = true

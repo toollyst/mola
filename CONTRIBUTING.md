@@ -21,6 +21,10 @@ CI blocks pull requests with commits that lack a `Signed-off-by: Name <email>` l
 
 - `mola-types` is the source of truth for resources. After changing it, run `cargo xtask openapi` and commit `api/resources/openapi.json`.
 
+## Tests that need Postgres
+
+`mola-store-postgres` runs the contract suites against a real database when `MOLA_TEST_POSTGRES_URL` is set, such as `postgres://postgres:pass@localhost:5432/postgres`. Each test creates its own schema. Without the variable these tests are skipped locally; CI always runs them.
+
 ## Dependencies
 
 - Add third-party crates to `[workspace.dependencies]` in the root `Cargo.toml`, then use `x.workspace = true` in the member.
