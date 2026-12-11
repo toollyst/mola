@@ -31,6 +31,7 @@ use crate::{
     auth::{Access, Authn, Credential, Identity, TOKEN_GONE, User},
     cache::{Caches, Filter},
     error::ApiError,
+    keys,
     kinds::{self, Kind},
     paths::{self, Target},
     rbac::{AUTHENTICATED, Ask, BUILTIN_ROLES, Grant, POLICY_KINDS, Policy},
@@ -99,8 +100,27 @@ async fn route(
             _ => Err(ApiError::method_not_allowed("use POST on accessreviews")),
         };
     }
-    let (kind, target) = paths::parse(rest)?;
     let user = who.user();
+    if rest == "apikeyreviews" {
+        if *method != Method::POST {
+            return Err(ApiError::method_not_allowed("use POST on apikeyreviews"));
+        }
+        let ask = Ask {
+            verb: "create",
+            resource: "apikeyreviews",
+            namespace: None,
+            name: None,
+        };
+        authorize(api, user, &ask, || ApiError::not_found("apikeyreviews"))?;
+        return api_key_review(api, body).await;
+    }
+    let (kind, target) = paths::parse(rest)?;
+    if kind.read_only && *method != Method::GET {
+        return Err(ApiError::method_not_allowed(format!(
+            "{} are written by the API server and can only be read",
+            kind.plural
+        )));
+    }
     match (target, method.clone()) {
         (Target::Collection { namespace }, Method::GET) => {
             let watching = params.get("watch").is_some_and(|w| w == "true" || w == "1");
@@ -449,11 +469,125 @@ async fn create(
     if let Some(ns) = &namespace {
         require_namespace(api, ns).await?;
     }
+    if kind.kind == "ApiKey" {
+        return create_api_key(api, obj).await;
+    }
     let created = api.store.create(obj).await?;
     let name = created["metadata"]["name"].as_str().unwrap_or_default();
     let ns = created["metadata"]["namespace"].as_str();
     reflected(api, kind.kind, ns, name, revision_of(&created)).await;
     Ok((StatusCode::CREATED, Json(created)).into_response())
+}
+
+/// Creates an ApiKey with a new key, stores the key's hash, and returns the ApiKey with the
+/// key as `key`: the only time it is shown. If the hash cannot be stored, the ApiKey is
+/// deleted again, so no ApiKey is left whose key cannot work.
+async fn create_api_key(api: &Api, mut obj: Value) -> Result<Response> {
+    let key = keys::new_key();
+    obj["status"] = json!({ "maskedKey": keys::mask(&key) });
+    let mut created = api.store.create(obj).await?;
+    let namespace = created["metadata"]["namespace"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let name = created["metadata"]["name"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let uid = created["metadata"]["uid"].as_str().unwrap_or_default();
+    let stored = keys::hash_object(&namespace, &name, uid, &key);
+    let saved = match api.store.create(stored.clone()).await {
+        // Left behind by an ApiKey of the same name whose deletion stopped half way.
+        Err(StoreError::AlreadyExists(_)) => api.store.update(stored, None).await,
+        other => other,
+    };
+    if let Err(e) = saved {
+        let key = ResKey {
+            kind: "ApiKey".into(),
+            namespace: Some(namespace),
+            name,
+        };
+        if let Err(undo) = api.store.delete(&key, revision_of(&created)).await {
+            tracing::warn!(%key, error = %undo, "could not delete an ApiKey whose key hash was not stored");
+        }
+        return Err(e.into());
+    }
+    created["key"] = json!(key);
+    Ok((StatusCode::CREATED, Json(created)).into_response())
+}
+
+/// `POST apikeyreviews`: whether a key works, and whose it is.
+///
+/// ```json
+/// {"key": "mola_ak_..."}
+/// ```
+///
+/// The answer's `status` has `authenticated`; with the ApiKey found, `apiKey` (its
+/// namespace, name and uid) and its `spec`; when not authenticated, `reason`. It reads the
+/// store, so the dispatcher checks keys against the watched `apikeyhashes` instead.
+async fn api_key_review(api: &Api, body: &[u8]) -> Result<Response> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Review {
+        key: String,
+    }
+    let review: Review = serde_json::from_slice(body)
+        .map_err(|e| ApiError::bad_request(format!("expected {{\"key\": \"mola_ak_...\"}}: {e}")))?;
+    let status = key_status(api, &review.key).await?;
+    Ok(Json(json!({
+        "apiVersion": API_VERSION,
+        "kind": "ApiKeyReview",
+        "status": status,
+    }))
+    .into_response())
+}
+
+async fn key_status(api: &Api, key: &str) -> Result<Value> {
+    let denied = |reason: &str| json!({ "authenticated": false, "reason": reason });
+    if !keys::well_formed(key) {
+        return Ok(denied("not an ApiKey key: expected mola_ak_ and 64 hex digits"));
+    }
+    let sha256 = tokens::hash(key);
+    let hashes = api
+        .store
+        .list(&StoreQuery {
+            kind: keys::HASH_KIND.into(),
+            namespace: None,
+        })
+        .await?;
+    let Some(found) = hashes
+        .items
+        .iter()
+        .find(|h| h["spec"]["sha256"] == sha256.as_str())
+    else {
+        return Ok(denied("unknown key"));
+    };
+    let api_key = ResKey {
+        kind: "ApiKey".into(),
+        namespace: found["metadata"]["namespace"].as_str().map(Into::into),
+        name: found["metadata"]["name"].as_str().unwrap_or_default().into(),
+    };
+    let current = api.store.get(&api_key).await?;
+    let Some(current) = current.filter(|k| k["metadata"]["uid"] == found["spec"]["apiKeyUid"]) else {
+        return Ok(denied("unknown key: its ApiKey was deleted"));
+    };
+    let mut status = json!({
+        "authenticated": true,
+        "apiKey": {
+            "namespace": api_key.namespace,
+            "name": api_key.name,
+            "uid": current["metadata"]["uid"],
+        },
+        "spec": current["spec"],
+    });
+    let expires = current["spec"]["expiresAt"]
+        .as_str()
+        .and_then(|t| t.parse::<jiff::Timestamp>().ok());
+    if let Some(t) = expires.filter(|t| *t <= jiff::Timestamp::now()) {
+        status["authenticated"] = json!(false);
+        status["reason"] = json!(format!("the key expired at {t}"));
+    }
+    Ok(status)
 }
 
 /// The namespace RBAC sees an object in, from the object.
@@ -585,12 +719,48 @@ async fn delete(api: &Api, kind: &Kind, key: ResKey, expect: Option<Revision>) -
             let ns = key.namespace.as_deref().unwrap_or_default();
             delete_tokens(api, ns, Some(&key.name)).await?;
         }
-        // Tokens left behind by a deletion that stopped half way.
-        "Namespace" => delete_tokens(api, &key.name, None).await?,
+        "ApiKey" => {
+            let hash = ResKey {
+                kind: keys::HASH_KIND.into(),
+                ..key.clone()
+            };
+            match api.store.delete(&hash, None).await {
+                Ok(_) | Err(StoreError::NotFound(_)) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        // Tokens and key hashes left behind by deletions that stopped half way.
+        "Namespace" => {
+            delete_tokens(api, &key.name, None).await?;
+            delete_all(api, keys::HASH_KIND, &key.name).await?;
+        }
         _ => {}
     }
     reflected(api, kind.kind, key.namespace.as_deref(), &key.name, None).await;
     Ok(Json(deleted).into_response())
+}
+
+/// Deletes every object of `kind` in `namespace`.
+async fn delete_all(api: &Api, kind: &str, namespace: &str) -> Result<()> {
+    let listed = api
+        .store
+        .list(&StoreQuery {
+            kind: kind.into(),
+            namespace: Some(namespace.into()),
+        })
+        .await?;
+    for obj in listed.items {
+        let key = ResKey {
+            kind: kind.into(),
+            namespace: Some(namespace.into()),
+            name: obj["metadata"]["name"].as_str().unwrap_or_default().into(),
+        };
+        match api.store.delete(&key, None).await {
+            Ok(_) | Err(StoreError::NotFound(_)) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
 }
 
 /// Deletes the tokens of one service account, or of every one in a namespace.

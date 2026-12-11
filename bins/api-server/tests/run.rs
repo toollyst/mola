@@ -200,7 +200,7 @@ fn serves_postgres_and_stops_on_sigterm() {
     assert_eq!(listening["tls"], false);
     // Watches below are served by the cache, which follows Postgres with one watch per kind,
     // including the internal kind of service account tokens.
-    let mut kinds: Vec<String> = (0..10)
+    let mut kinds: Vec<String> = (0..11)
         .map(|_| {
             let ready = server.log("watch cache ready", Duration::from_secs(30));
             ready["kind"].as_str().unwrap().to_owned()
@@ -211,6 +211,7 @@ fn serves_postgres_and_stops_on_sigterm() {
         kinds,
         [
             "ApiKey",
+            "ApiKeyHash",
             "ClusterRole",
             "ClusterRoleBinding",
             "Model",
@@ -748,10 +749,89 @@ fn permissions_over_postgres() {
         api(addr, "GET", "/namespaces/team/models/chat", &sa_token, None).0,
         401
     );
+
+    // An ApiKey's key, checked by a service account with the dispatcher role.
+    let (status, created) = api(
+        addr,
+        "POST",
+        "/namespaces/team/apikeys",
+        TOKEN,
+        Some(json!({
+            "apiVersion": "core/v1", "kind": "ApiKey", "metadata": { "name": "svc" }, "spec": { "models": ["*"] }
+        })),
+    );
+    assert_eq!(status, 201, "{created}");
+    let key = created["key"].as_str().unwrap().to_owned();
+    let sa = json!({ "apiVersion": "core/v1", "kind": "ServiceAccount", "metadata": { "name": "dispatcher" }, "spec": {} });
+    assert_eq!(
+        api(addr, "POST", "/namespaces/team/serviceaccounts", TOKEN, Some(sa)).0,
+        201
+    );
+    let crb = json!({
+        "apiVersion": "core/v1",
+        "kind": "ClusterRoleBinding",
+        "metadata": { "name": "dispatcher" },
+        "spec": {
+            "roleRef": { "kind": "ClusterRole", "name": "dispatcher" },
+            "subjects": [{ "kind": "ServiceAccount", "name": "dispatcher", "namespace": "team" }],
+        },
+    });
+    assert_eq!(api(addr, "POST", "/clusterrolebindings", TOKEN, Some(crb)).0, 201);
+    let (_, issued) = api(
+        addr,
+        "POST",
+        "/namespaces/team/serviceaccounts/dispatcher/tokens",
+        TOKEN,
+        None,
+    );
+    let dispatcher = issued["token"].as_str().unwrap().to_owned();
+    let (status, hashes) = api(addr, "GET", "/apikeyhashes", &dispatcher, None);
+    assert_eq!(status, 200, "{hashes}");
+    assert_eq!(hashes["items"].as_array().unwrap().len(), 1, "{hashes}");
+    let (status, review) = api(
+        addr,
+        "POST",
+        "/apikeyreviews",
+        &dispatcher,
+        Some(json!({ "key": key })),
+    );
+    assert_eq!(status, 200, "{review}");
+    assert_eq!(review["status"]["authenticated"], true, "{review}");
+    assert_eq!(review["status"]["apiKey"]["name"], "svc");
     drop(server);
+    // Postgres has the key's hash, never the key.
+    let dump = all_objects(&url, &schema);
+    assert!(!dump.contains(&key[8..]), "the key is stored");
+    assert!(dump.contains(hashes["items"][0]["spec"]["sha256"].as_str().unwrap()));
 
     drop_schema(&url, &schema);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Every stored object and change, as JSON text.
+fn all_objects(url: &str, schema: &str) -> String {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let (client, conn) = tokio_postgres::connect(url, tokio_postgres::NoTls).await.unwrap();
+        tokio::spawn(conn);
+        let rows = client
+            .query(
+                &format!(
+                    "SELECT object::text FROM {schema}.resources \
+                     UNION ALL SELECT object::text FROM {schema}.changes"
+                ),
+                &[],
+            )
+            .await
+            .unwrap();
+        rows.iter()
+            .map(|r| r.get::<_, String>(0))
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
 }
 
 /// The stored token objects, as JSON text.

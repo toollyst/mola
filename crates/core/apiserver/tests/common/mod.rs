@@ -9,7 +9,7 @@ use axum::{
     http::{Method, Request, StatusCode, header},
 };
 use http_body_util::BodyExt;
-use mola_apiserver::{Admins, App, Options, Tokens, WatchCache};
+use mola_apiserver::{Admins, App, Options, Tokens, WatchCache, ensure_defaults};
 use mola_fakes::MemStore;
 use mola_parts::resource_store::{ChangeStream, Listed, Query, ResKey, ResourceStore, StoreError};
 use mola_types::Revision;
@@ -325,6 +325,8 @@ pub struct Flaky {
     pub no_watch: std::sync::atomic::AtomicBool,
     /// `list` and `watch` of this kind fail with `Unavailable`.
     pub broken_kind: std::sync::Mutex<Option<String>>,
+    /// `create` of this kind fails with `Unavailable`.
+    pub broken_create: std::sync::Mutex<Option<String>>,
     /// Calls of `watch` and `list`, failed ones included.
     pub watches: std::sync::atomic::AtomicUsize,
     pub lists: std::sync::atomic::AtomicUsize,
@@ -358,6 +360,11 @@ impl Flaky {
 impl ResourceStore for Flaky {
     async fn create(&self, obj: Value) -> Result<Value, StoreError> {
         self.check()?;
+        if let Some(kind) = self.broken_create.lock().unwrap().as_deref()
+            && obj["kind"] == kind
+        {
+            return Err(StoreError::Unavailable(format!("cannot create {kind}")));
+        }
         self.inner.create(obj).await
     }
 
@@ -415,4 +422,137 @@ impl ResourceStore for Flaky {
             None => Ok(changes),
         }
     }
+}
+
+/// Users with a token each; the token is the user's name. `dana` is in group `dev`.
+pub const USERS: &[&str] = &[
+    "alice",
+    "root",
+    "admin-user",
+    "edit-user",
+    "view-user",
+    "nobody",
+    "binder",
+    "escalator",
+    "maker",
+    "crb",
+];
+
+pub fn users() -> Tokens {
+    Tokens::fixed_with_groups(USERS.iter().map(|u| (*u, *u, Vec::<String>::new())).chain([(
+        "dana",
+        "dana",
+        vec!["dev".to_owned()],
+    )]))
+}
+
+/// A server over a fresh store where `alice` is the configured admin, ready to answer.
+pub struct Cluster {
+    pub api: Api,
+    pub store: Arc<MemStore>,
+}
+
+pub async fn cluster_with(cache: WatchCache) -> Cluster {
+    let store = Arc::new(MemStore::new());
+    ensure_defaults(store.as_ref()).await.unwrap();
+    let options = Options {
+        watch_cache: cache,
+        admins: Admins::new(["alice"]).unwrap(),
+    };
+    let app = App::new(store.clone(), users(), options);
+    let api = Api { router: app.router() };
+    wait_ready(&api).await;
+    Cluster { api, store }
+}
+
+pub async fn cluster() -> Cluster {
+    cluster_with(WatchCache::default()).await
+}
+
+pub fn no_cache() -> WatchCache {
+    WatchCache {
+        enabled: false,
+        ..WatchCache::default()
+    }
+}
+
+impl Cluster {
+    pub async fn call(
+        &self,
+        user: &str,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        self.api.call_as(user, method, path, body).await
+    }
+
+    pub async fn status(&self, user: &str, method: Method, path: &str, body: Option<Value>) -> StatusCode {
+        self.api.status_as(user, method, path, body).await
+    }
+
+    /// As `alice`; panics unless 201.
+    pub async fn create(&self, path: &str, obj: Value) -> Value {
+        let (status, body) = self.call("alice", Method::POST, path, Some(obj)).await;
+        assert_eq!(status, StatusCode::CREATED, "POST {path}: {body}");
+        body
+    }
+
+    /// As `alice`; panics unless 200.
+    pub async fn remove(&self, path: &str) {
+        let (status, body) = self.call("alice", Method::DELETE, path, None).await;
+        assert_eq!(status, StatusCode::OK, "DELETE {path}: {body}");
+    }
+
+    pub async fn namespace(&self, name: &str) {
+        self.create("/namespaces", namespace(name)).await;
+    }
+
+    /// Binds a ClusterRole or Role to one subject in `ns`, or everywhere when `ns` is `None`.
+    pub async fn bind(&self, ns: Option<&str>, name: &str, role: (&str, &str), subject: Value) {
+        let obj = binding(ns.is_none(), name, role, vec![subject]);
+        match ns {
+            Some(ns) => self.create(&format!("/namespaces/{ns}/rolebindings"), obj).await,
+            None => self.create("/clusterrolebindings", obj).await,
+        };
+    }
+}
+
+pub fn user(name: &str) -> Value {
+    json!({ "kind": "User", "name": name })
+}
+
+pub fn group(name: &str) -> Value {
+    json!({ "kind": "Group", "name": name })
+}
+
+pub fn service_account(name: &str) -> Value {
+    json!({ "kind": "ServiceAccount", "name": name })
+}
+
+pub fn binding(cluster: bool, name: &str, (kind, role): (&str, &str), subjects: Vec<Value>) -> Value {
+    json!({
+        "apiVersion": "core/v1",
+        "kind": if cluster { "ClusterRoleBinding" } else { "RoleBinding" },
+        "metadata": { "name": name },
+        "spec": { "roleRef": { "kind": kind, "name": role }, "subjects": subjects },
+    })
+}
+
+pub fn role(cluster: bool, name: &str, rules: Value) -> Value {
+    json!({
+        "apiVersion": "core/v1",
+        "kind": if cluster { "ClusterRole" } else { "Role" },
+        "metadata": { "name": name },
+        "spec": { "rules": rules },
+    })
+}
+
+pub fn account(name: &str) -> Value {
+    json!({
+        "apiVersion": "core/v1",
+        "kind": "ServiceAccount",
+        "metadata": { "name": name },
+        "spec": {},
+    })
 }

@@ -23,12 +23,17 @@
 //! The ClusterRoles `cluster-admin`, `admin`, `edit` and `view` are built in. Users and
 //! groups in [`Options::admins`] may do everything, so the first bindings can be made.
 //! `POST /apis/core/v1/accessreviews` tells whether someone may do something.
+//!
+//! Creating an ApiKey issues its key, shown once in the create response as `key`; the
+//! store keeps only its hash, which the dispatcher reads as `apikeyhashes`.
+//! `POST /apis/core/v1/apikeyreviews` checks one key.
 
 mod auth;
 mod cache;
 mod error;
 mod files;
 mod handlers;
+mod keys;
 mod kinds;
 mod paths;
 mod rbac;

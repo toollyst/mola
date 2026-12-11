@@ -103,9 +103,53 @@ fn every_kind_roundtrips_with_full_metadata_and_status() {
     let mut k = api_key();
     k.metadata = full_meta(Some("acme"), "ontology-svc");
     k.status = Some(ApiKeyStatus {
+        masked_key: Some("mola_ak_3f9a...c71e".into()),
         last_used_at: Some("2026-12-11T06:00:00Z".parse().unwrap()),
     });
-    roundtrip(&k);
+    let v = roundtrip(&k);
+    assert_eq!(v["status"]["maskedKey"], "mola_ak_3f9a...c71e");
+
+    let mut h = ApiKeyHash::new(
+        full_meta(Some("acme"), "ontology-svc"),
+        ApiKeyHashSpec {
+            api_key_uid: "6f2b1c1e-3f7a-4c55-9d43-0b8a1a2d9e10".parse().unwrap(),
+            sha256: "ab".repeat(32),
+        },
+    );
+    h.status = Some(NoStatus {});
+    let v = roundtrip(&h);
+    assert_eq!(v["spec"]["apiKeyUid"], "6f2b1c1e-3f7a-4c55-9d43-0b8a1a2d9e10");
+    h.validate().unwrap();
+}
+
+#[test]
+fn api_key_hashes_are_sha256_hex() {
+    let hash = |sha256: String| {
+        ApiKeyHash::new(
+            ObjectMeta::namespaced("acme", "k"),
+            ApiKeyHashSpec {
+                api_key_uid: "6f2b1c1e-3f7a-4c55-9d43-0b8a1a2d9e10".parse().unwrap(),
+                sha256,
+            },
+        )
+    };
+    hash("0123456789abcdef".repeat(4)).validate().unwrap();
+    for bad in [
+        "ab".repeat(31),
+        "ab".repeat(33),
+        "AB".repeat(32),
+        "gg".repeat(32),
+        String::new(),
+    ] {
+        assert!(
+            hash(bad.clone()).validate().unwrap_err().has("spec.sha256"),
+            "{bad}"
+        );
+    }
+    let mut h = hash("ab".repeat(32));
+    h.metadata.namespace = None;
+    assert!(h.validate().unwrap_err().has("metadata.namespace"));
+    assert!(API_KEY_PREFIX.starts_with("mola_") && API_KEY_PREFIX.ends_with('_'));
 }
 
 #[test]

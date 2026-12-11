@@ -10,6 +10,9 @@
 //! | `namespaces/{ns}/{plural}/{name}/status` | its status |
 //! | `namespaces/{ns}/serviceaccounts/{name}/tokens[/{id}]` | a service account's tokens |
 //!
+//! `accessreviews` and `apikeyreviews` take a POST and are not resources. `apikeyhashes`
+//! can only be read: the API server writes them with ApiKeys (see the `keys` module).
+//!
 //! Kinds without a status part (roles, bindings, service accounts) have no `status` path.
 //! `namespaces/{name}/status` is the status of a Namespace: `status` is never a plural.
 

@@ -124,8 +124,12 @@ async fn every_kind_round_trips() {
         ("/namespaces/team/models", model("m")),
         ("/namespaces/team/apikeys", api_key("k")),
     ] {
-        let created = api.create(path, obj.clone()).await;
+        let mut created = api.create(path, obj.clone()).await;
         assert_eq!(created["spec"], obj["spec"], "{path}");
+        // An ApiKey's key is in the create response only.
+        if let Some(created) = created.as_object_mut() {
+            created.remove("key");
+        }
         let name = obj["metadata"]["name"].as_str().unwrap();
         assert_eq!(api.get(&format!("{path}/{name}")).await.1, created);
     }

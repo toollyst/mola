@@ -63,7 +63,9 @@ pub const VERBS: &[&str] = &[
 
 /// Every resource a rule can name, besides `*` for all of them and `*/status` for every
 /// status. `{plural}/status` is the status part; `serviceaccounts/tokens` are the tokens of
-/// service accounts; `accessreviews` is asking about someone else's permissions.
+/// service accounts; `apikeyhashes` are the hashes of ApiKeys' keys (read-only);
+/// `accessreviews` is asking about someone else's permissions; `apikeyreviews` is checking
+/// an ApiKey's key.
 pub const RESOURCES: &[&str] = &[
     "namespaces",
     "namespaces/status",
@@ -73,6 +75,7 @@ pub const RESOURCES: &[&str] = &[
     "models/status",
     "apikeys",
     "apikeys/status",
+    "apikeyhashes",
     "roles",
     "clusterroles",
     "rolebindings",
@@ -80,6 +83,7 @@ pub const RESOURCES: &[&str] = &[
     "serviceaccounts",
     "serviceaccounts/tokens",
     "accessreviews",
+    "apikeyreviews",
 ];
 
 /// No status yet.

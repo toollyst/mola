@@ -32,7 +32,7 @@ pub(crate) const TOKEN_KIND: &str = "ServiceAccountToken";
 /// Every service account token starts with this.
 pub(crate) const PREFIX: &str = "mola_sa_";
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     let mut s = String::with_capacity(bytes.len() * 2);
     for b in bytes {
         let _ = write!(s, "{b:02x}");
@@ -40,7 +40,8 @@ fn hex(bytes: &[u8]) -> String {
     s
 }
 
-fn random_hex(len: usize) -> String {
+/// `len` random bytes as hex.
+pub(crate) fn random_hex(len: usize) -> String {
     let mut bytes = vec![0u8; len];
     SystemRandom::new()
         .fill(&mut bytes)

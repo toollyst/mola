@@ -11,7 +11,7 @@
         ]
       },
       "ApiKey": {
-        "description": "A key clients send to the dispatcher. The key itself and its hash are not part of the\nresource: the API server returns the key once on create and keeps only the hash.",
+        "description": "Lets clients call Models through the dispatcher with a key.\n\nCreating one issues its key, `mola_ak_` and 64 hex digits, which appears once: in the\ncreate response, as `key` next to the resource. The key cannot be shown again or\nchanged; to replace it, create another ApiKey and delete this one. The API server keeps\nonly its SHA-256, in the [`ApiKeyHash`] of the same name, and shows it masked in\n`status.maskedKey`.",
         "properties": {
           "apiVersion": {
             "const": "core/v1",
@@ -47,6 +47,62 @@
         "type": "object",
         "x-mola-kind": "ApiKey",
         "x-mola-scope": "Namespaced"
+      },
+      "ApiKeyHash": {
+        "description": "The SHA-256 of an ApiKey's key, for the dispatcher to check keys against without\nknowing them. The API server writes it when it creates the ApiKey, in the same\nnamespace and with the same name, and deletes it with the ApiKey; it cannot be written\nthrough the API.",
+        "properties": {
+          "apiVersion": {
+            "const": "core/v1",
+            "type": "string"
+          },
+          "kind": {
+            "const": "ApiKeyHash",
+            "type": "string"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/ObjectMeta"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/ApiKeyHashSpec"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "apiVersion",
+          "kind",
+          "metadata",
+          "spec"
+        ],
+        "type": "object",
+        "x-mola-kind": "ApiKeyHash",
+        "x-mola-scope": "Namespaced"
+      },
+      "ApiKeyHashSpec": {
+        "properties": {
+          "apiKeyUid": {
+            "description": "The `metadata.uid` of the ApiKey. A key whose ApiKey was deleted and created again\nunder the same name does not match the new one.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "SHA-256 of the key, 64 lowercase hex digits.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "apiKeyUid",
+          "sha256"
+        ],
+        "type": "object"
       },
       "ApiKeySpec": {
         "properties": {
@@ -92,7 +148,15 @@
       "ApiKeyStatus": {
         "properties": {
           "lastUsedAt": {
+            "description": "When the dispatcher last accepted the key.",
             "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "maskedKey": {
+            "description": "The key with all but its first and last four hex digits hidden, such as\n`mola_ak_3f9a...c71e`, to tell keys apart.",
             "type": [
               "string",
               "null"

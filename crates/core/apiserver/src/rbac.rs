@@ -56,6 +56,7 @@ fn rule(verbs: &[&str], resources: &[&str]) -> PolicyRule {
 /// | `admin` | everything in a namespace, including who may do what there; not status |
 /// | `edit` | Models and ApiKeys in a namespace; reading the rest |
 /// | `view` | reading a namespace, except its roles and bindings |
+/// | `dispatcher` | what the dispatcher needs: reading ApiKeys, their hashes, Models and Providers, checking keys, and writing ApiKey status |
 pub(crate) fn builtin_roles() -> Vec<(&'static str, Vec<PolicyRule>)> {
     vec![
         ("cluster-admin", vec![rule(&["*"], &["*"])]),
@@ -98,11 +99,22 @@ pub(crate) fn builtin_roles() -> Vec<(&'static str, Vec<PolicyRule>)> {
                 ],
             )],
         ),
+        (
+            "dispatcher",
+            vec![
+                rule(
+                    READ,
+                    &["apikeys", "apikeyhashes", "models", "providers", "namespaces"],
+                ),
+                rule(&["create"], &["apikeyreviews"]),
+                rule(&["update"], &["apikeys/status"]),
+            ],
+        ),
     ]
 }
 
 /// Names of the built-in ClusterRoles, which cannot be changed or deleted.
-pub(crate) const BUILTIN_ROLES: &[&str] = &["cluster-admin", "admin", "edit", "view"];
+pub(crate) const BUILTIN_ROLES: &[&str] = &["cluster-admin", "admin", "edit", "view", "dispatcher"];
 
 /// One request, as RBAC sees it.
 #[derive(Debug, Clone, Copy)]
@@ -134,7 +146,12 @@ fn allows(rule: &PolicyRule, ask: &Ask) -> bool {
 
 /// Whether a rule says anything about resources inside namespaces.
 fn reaches_namespaces(rule: &PolicyRule) -> bool {
-    const CLUSTER_ONLY: &[&str] = &["clusterroles", "clusterrolebindings", "accessreviews"];
+    const CLUSTER_ONLY: &[&str] = &[
+        "clusterroles",
+        "clusterrolebindings",
+        "accessreviews",
+        "apikeyreviews",
+    ];
     rule.resources.iter().any(|r| !CLUSTER_ONLY.contains(&r.as_str()))
 }
 

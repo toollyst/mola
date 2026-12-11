@@ -5,7 +5,8 @@ use serde_json::{Value, json};
 
 use crate::meta::{API_VERSION, Resource};
 use crate::resources::{
-    ApiKey, ClusterRole, ClusterRoleBinding, Model, Namespace, Provider, Role, RoleBinding, ServiceAccount,
+    ApiKey, ApiKeyHash, ClusterRole, ClusterRoleBinding, Model, Namespace, Provider, Role, RoleBinding,
+    ServiceAccount,
 };
 
 /// OpenAPI 3.1 document with every resource under `components.schemas`.
@@ -23,6 +24,7 @@ pub fn document() -> Value {
     add::<Provider>(&mut generator, &mut kinds);
     add::<Model>(&mut generator, &mut kinds);
     add::<ApiKey>(&mut generator, &mut kinds);
+    add::<ApiKeyHash>(&mut generator, &mut kinds);
     add::<Role>(&mut generator, &mut kinds);
     add::<ClusterRole>(&mut generator, &mut kinds);
     add::<RoleBinding>(&mut generator, &mut kinds);
