@@ -84,17 +84,17 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      # Postgres with TLS for mola-store-postgres, the same one used locally
-      - name: Start test Postgres
-        run: |
-          echo "MOLA_TEST_POSTGRES_URL=$(dev/test-postgres.sh up)" >> "$GITHUB_ENV"
-          echo "MOLA_TEST_POSTGRES_CERTS=$(dev/test-postgres.sh certs)" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
+      # Postgres with TLS for mola-store-postgres, the same one used locally
+      - name: Start test Postgres
+        run: |
+          echo "MOLA_TEST_POSTGRES_URL=$(dev/test-postgres.sh up)" >> "$GITHUB_ENV"
+          echo "MOLA_TEST_POSTGRES_CERTS=$(dev/test-postgres.sh certs)" >> "$GITHUB_ENV"
       - run: cargo nextest run --workspace --locked --no-tests=warn
       - run: cargo test --workspace --doc --locked
 

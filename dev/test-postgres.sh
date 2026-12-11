@@ -18,8 +18,9 @@ set -eu
 NAME=mola-test-postgres
 PORT=${MOLA_TEST_POSTGRES_PORT:-35432}
 URL="postgres://postgres:mola@localhost:$PORT/postgres"
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
-CERTS="$ROOT/target/test-postgres"
+# Outside the repository's target/, which build caches may replace.
+CERTS="${TMPDIR:-/tmp}"
+CERTS="${CERTS%/}/mola-test-postgres"
 
 # Writes CA, server and client certificates to $CERTS.
 make_certs() {

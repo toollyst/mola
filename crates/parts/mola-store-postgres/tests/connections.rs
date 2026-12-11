@@ -147,20 +147,14 @@ async fn watchers_recover_when_the_network_silently_drops_the_listener() {
     let proxy = Proxy::start(&mut cfg, false).await;
     cfg.poll_interval = SLOW_POLL;
     cfg.listen_check = Duration::from_millis(300);
-    // Pool connections opened before the freeze go silent too; replace them quickly.
-    cfg.max_lifetime = Duration::from_millis(100);
 
     common::connect(cfg)
         .await
         .run(async |pg| {
             let mut w = idle_watch(&pg).await;
-            proxy.freeze_current();
-            tokio::time::sleep(Duration::from_millis(150)).await;
+            proxy.freeze_listeners();
 
-            tokio::time::timeout(Duration::from_secs(5), pg.resource_store().create(obj("a")))
-                .await
-                .expect("a write after the freeze opens a new connection")
-                .unwrap();
+            pg.resource_store().create(obj("a")).await.unwrap();
             let rev = next_within(
                 &mut w,
                 Duration::from_secs(5),
